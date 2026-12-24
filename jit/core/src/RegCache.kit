@@ -273,5 +273,5 @@ internal fun keepsCache(instr: Instr, wide: WideValues): Boolean = when (instr.f
     else -> false
 }
 
-private fun isInlineConversion(op: Op): Boolean =
+internal fun isInlineConversion(op: Op): Boolean =
     op != Op.F64ToI32 && op != Op.F64ToI64 && op != Op.F64ToU32 && op != Op.F64ToU64

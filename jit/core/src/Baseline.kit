@@ -53,47 +53,77 @@ private fun compileBody(input: Input, layout: Layout, unsupported: ArrayList<Op>
     val zeroed = Array<Int>(input.int())
     for (i in zeroed.indices) zeroed[i] = input.int()
     val wide = readWideValues(input, registers)
-    val blockCount = input.int()
-    val blocks = ScopedArray<Int>(blockCount) { asm.label().id }
-    val assignment = if (optimize && handlers.size == 0) assign(input, registers, blockCount, wide) else null
+    val facts = if (optimize) readFacts(input, registers) else null
+    var blocks = readBlocks(input, input.int(), optimize)
+    // A body with a handler or a `.try` call is emitted as it is. Another with a loop goes through SSA
+    // form, and may come out with registers of its own past the frame's slots.
+    val plain = handlers.size != 0 || hasTry(blocks)
+    var registerCount = registers
+    var slots = frameSlots
+    var newReferences = ArrayList<Int>()
+    var rewritten = false
+    if (facts != null && !plain && hasLoop(blocks)) {
+        blocks = addPreheaders(blocks)
+        val ssa = buildSsa(blocks, registers, wide, facts.references)
+        if (ssa != null) {
+            optimizeSsa(ssa, wide, facts.nonNullParams)
+            val lowered = lower(ssa, wide, frameSlots)
+            blocks = lowered.blocks
+            newReferences = lowered.newReferences
+            rewritten = true
+            if (lowered.registers > frameSlots) {
+                registerCount = lowered.registers
+                slots = lowered.registers
+            }
+        }
+    }
+    val blockCount = blocks.size()
+    val labels = ScopedArray<Int>(blockCount) { asm.label().id }
+    val assignment = if (optimize && !plain) assign(blocks, registerCount, wide) else null
     val pinning = assignment != null
+    // Counting would send a hot body to the C++ JIT's code, which knows nothing of the pins or of
+    // where the values are now.
+    val counting = !pinning && !rewritten
     using val body = BodyState(
-        blocks, framed, frameSlots, 0, 0, ScopedArray<Int>(kRecord * 4), 0,
+        labels, framed, slots, 0, 0, ScopedArray<Int>(kRecord * 4), 0,
         shared, fallible, layout.frameBody, layout.framePool, ScopedArray<Int>(12), 0, shared && !framed,
-        wide, newRegCache(blockCount, registers, handlers.size != 0), -1, 0, Cond.ne, false
+        wide, newRegCache(blockCount, registerCount, handlers.size != 0), -1, 0, Cond.ne, false, 0
     )
     if (assignment != null) assignment.pinTo(body.cache)
 
     val overflow = asm.label()
     val hot = asm.label()
     val resume = asm.label()
-    prologue(layout, zeroed, registers, params, overflow)
-    // Counting would send a hot body to the C++ JIT's code, which knows nothing of the pins.
-    if (framed && !pinning) countCall(layout, hot, resume)
+    // A collection may read a reference slot before the body writes it.
+    prologue(layout, withSlots(zeroed, newReferences), registers, params, overflow)
+    if (framed && counting) countCall(layout, hot, resume)
     if (assignment != null) loadPins(assignment.entry, 0)
     var position = 0
     var failed: Op? = null
     for (block in 0..<blockCount) {
+        // Where a loop starts in what the processor fetches can change its speed by half.
+        if (pinning && blocks[block].isHeader) nops(-asm.size and 15)
         asm.bind(body.label(block))
         body.block = block
-        val isLoopHeader = input.int() != 0
-        body.cache.enter(block, input.int())
-        if (isLoopHeader && !pinning) countLoop(layout)
-        val count = input.int()
+        val nodes = blocks[block].nodes
+        body.cache.enter(block, blocks[block].pred)
+        if (blocks[block].isHeader && counting) countLoop(layout)
+        val count = nodes.size()
         for (at in 0..<count) {
-            val instr = input.instr()
-            body.site++
+            val node = nodes[at]
+            val instr = node.instr
+            body.site = node.site
+            body.seq++
             body.cache.at = at
             body.cache.lastUse = instr.lastUse
             body.cache.defined = -1
-            val call = if (isCall(instr.op)) input.call(isTryCall(instr.op)) else null
-            val table = if (instr.op == Op.Switch) input.switch() else null
-            val closure = if (instr.op == Op.ClosureNew) input.closure() else null
-            if (optimize) input.skipReads()
+            val call = node.call
+            val table = node.table
+            val closure = node.closure
             val keeps = keepsCache(instr, wide)
             // (A handler may read what a comparison leaves, however soon it is dead otherwise.)
             body.flagsOnly = instr.lastUse == at + 1 && at + 1 == count - 1 && handlers.size == 0 &&
-                input.branchesOn(instr.dst)
+                nodes[at + 1].instr.op == Op.Br && nodes[at + 1].instr.a == instr.dst
             // A template that does not read its operands through the cache reads them from their slots.
             // A call's loads its arguments through it, and so needs only what is read after the call.
             if (failed == null) {
@@ -151,15 +181,40 @@ private fun compileBody(input: Input, layout: Layout, unsupported: ArrayList<Op>
     }
     asm.bind(overflow)
     raiseOverflow(layout)
-    if (framed && !pinning) callHot(layout, hot, resume)
+    if (framed && counting) callHot(layout, hot, resume)
     emitDeferred(layout)
     val pool = ArrayList<PoolSlot>()
     for (at in 0..<body.poolSize step 3) {
         pool.add(PoolSlot(body.pool[at].toByte() as ValueKind, body.pool[at + 1], body.pool[at + 2]))
     }
     for (i in handlers.indices) handlers[i] = asm.offsetOf(body.label(handlers[i]))
-    return CompiledBody(id, asm.finish(), asm.tableRefs(), pool, handlers)
+    val extraSlots = slots - frameSlots
+    return CompiledBody(id, asm.finish(), asm.tableRefs(), pool, handlers, extraSlots, newReferences)
 }
+
+/// What allocating registers needs to know of them.
+private class RegisterFacts(val references: Array<Boolean>, val nonNullParams: Array<Boolean>)
+
+private fun readFacts(input: Input, registers: Int): RegisterFacts {
+    val references = Array<Boolean>(registers)
+    val nonNullParams = Array<Boolean>(registers)
+    for (r in input.reads()) references[r] = true
+    for (r in input.reads()) nonNullParams[r] = true
+    return RegisterFacts(references, nonNullParams)
+}
+
+private fun hasTry(blocks: ArrayList<Block>): Boolean {
+    for (block in blocks) for (node in block.nodes) if (isTryCall(node.instr.op)) return true
+    return false
+}
+
+private fun hasLoop(blocks: ArrayList<Block>): Boolean {
+    for (block in blocks) if (block.isHeader) return true
+    return false
+}
+
+private fun withSlots(zeroed: Array<Int>, more: ArrayList<Int>): Array<Int> =
+    Array<Int>(zeroed.size + more.size()) { if (it < zeroed.size) zeroed[it] else more[it - zeroed.size] }
 
 internal fun isCall(op: Op): Boolean =
     op == Op.Call || op == Op.CallIface || op == Op.ClosureCall || op == Op.EqVirt || op == Op.HashVirt ||
@@ -186,7 +241,7 @@ private fun emitDeferred(layout: Layout) {
                 asm.bind(Label(a))
                 mov(slot(c), rax)
                 if (d >= 0) mov(slot(d), rcx)
-                raiseFault(layout, layout.raiseBounds, body.site)
+                raiseFault(layout, b, body.site)
             }
             Deferred.HotLoop -> emitHotLoop(layout, body.block, Label(a), Label(b))
             Deferred.Dispatch -> emitDispatchMiss(layout, Label(a), Label(b), c, d.toByte() as Op)

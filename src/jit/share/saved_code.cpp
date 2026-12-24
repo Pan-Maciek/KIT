@@ -59,6 +59,8 @@ std::vector<uint8_t> JitImpl::precompile(std::span<const uint32_t> function_offs
       if (block.handlers.size() != b.fn->handlers.size())
         jit_fatal(std::format("the replacement code of '{}' lacks its handlers", b.fn->name));
       c.slots = std::move(it->second.slots);
+      c.extra_slots = it->second.extra_slots;
+      c.ref_slots = std::move(it->second.ref_slots);
       overrides.erase(it);
     } else {
       if (kit) jit_fatal(std::format("the Kit JIT made no code of '{}'", b.fn->name));
@@ -151,7 +153,7 @@ std::vector<uint8_t> JitImpl::save(const Program& p, std::span<const uint32_t> f
   std::vector<SavedBody> bodies;
   std::vector<uint32_t> first_body(m.function_count(), kNoIndex);
   std::vector<SavedStrings> strings(m.function_count());
-  std::vector<uint32_t> literal_at;
+  std::vector<uint32_t> literal_at, ref_slots;
   for (std::size_t id = 0; id < p.bodies.size(); ++id) {
     const FnBody& b = *vm.bodies_[id];
     const Program::Body& c = p.bodies[id];
@@ -161,7 +163,9 @@ std::vector<uint8_t> JitImpl::save(const Program& p, std::span<const uint32_t> f
     }
     bodies.push_back({b.fn_index, types.add_list(b.inst), static_cast<uint32_t>(b.inst.size()), first_body[b.fn_index],
                       c.block, static_cast<uint32_t>(pool.size()), static_cast<uint32_t>(c.slots.size()),
-                      b.singleton ? literal(b.singleton) : kNoIndex});
+                      b.singleton ? literal(b.singleton) : kNoIndex, c.extra_slots,
+                      static_cast<uint32_t>(ref_slots.size()), static_cast<uint32_t>(c.ref_slots.size())});
+    ref_slots.insert(ref_slots.end(), c.ref_slots.begin(), c.ref_slots.end());
     first_body[b.fn_index] = static_cast<uint32_t>(id);
     for (const PoolSlot& s : c.slots) pool.push_back(word(b, s.kind, s.a, s.b));
   }
@@ -197,6 +201,7 @@ std::vector<uint8_t> JitImpl::save(const Program& p, std::span<const uint32_t> f
   out.put(SavedPart::FirstBody, first_body);
   out.put(SavedPart::Blocks, blocks);
   out.put(SavedPart::Handlers, handlers);
+  out.put(SavedPart::RefSlots, ref_slots);
   out.put(SavedPart::Accessors, accessors);
   out.put(SavedPart::SoleImplementors, sole_implementor);
   if (!function_offsets.empty()) {
@@ -269,6 +274,14 @@ void JitImpl::install_saved(const FnBody& b) {
     add_handler_code(entry, block.size, {handlers.begin(), handlers.end()});
   }
   b.jit_code = b.tier_code[0] = entry;
+  if (saved.extra_slots != 0) {
+    // Only here: a body without this code must not have slots that nothing zeroes in its map.
+    FnBody& grown = const_cast<FnBody&>(b);
+    grown.frame_slots += saved.extra_slots;
+    grown.ref_map.words.resize((grown.frame_slots + 63) / 64, 0);
+    for (const uint32_t slot : vm.saved_->part<uint32_t>(SavedPart::RefSlots).subspan(saved.refs, saved.ref_count))
+      grown.ref_map.words[slot / 64] |= uint64_t{1} << (slot % 64);
+  }
   ++stats.precompiled;
   if (saved_block_runs[saved.block]) ++stats.shared;
   saved_block_runs[saved.block] = true;

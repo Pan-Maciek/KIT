@@ -1,0 +1,226 @@
+package jit.core
+
+import kit.collection.*
+import kit.core.*
+
+// SSA form in memory: every write of a scalar register makes a value of its own, and where paths
+// meet, a phi picks one. An operand that names a value holds its number, which is at least the number
+// of registers; a smaller one is a wide register, which is memory and is left as it is. `mov` between
+// scalar registers disappears here. [Lower.kit] turns the values back into registers.
+
+/// What a phi's block picks for each of its predecessors, in the order of [Ssa.preds].
+class Phi(val dst: Int, val args: Array<Int>)
+
+class Ssa(
+    var blocks: ArrayList<Block>,
+    var preds: ArrayList<ArrayList<Int>>,
+    val registers: Int,
+    /// Per register, whether it holds a reference.
+    val references: Array<Boolean>,
+    val phis: ArrayList<ArrayList<Phi>>,
+    /// Per value, the register it was made from; the value's number is its index plus [registers]. The
+    /// first ones are what each register holds on entry.
+    val origins: ArrayList<Int>,
+    /// Per value, the block that defines it.
+    val definedIn: ArrayList<Int>
+) {
+    fun isValue(operand: Int): Boolean = operand >= registers && operand != kNoReg
+
+    fun originOf(value: Int): Int = origins[value - registers]
+
+    fun definition(value: Int): Int = definedIn[value - registers]
+
+    fun move(value: Int, block: Int) {
+        definedIn[value - registers] = block
+    }
+
+    fun values(): Int = origins.size()
+
+    fun addValue(register: Int, block: Int): Int {
+        origins.add(register)
+        definedIn.add(block)
+        return registers + origins.size() - 1
+    }
+}
+
+/// The SSA form of a body with preheaders ([addPreheaders]), which it takes over. Null if an operand
+/// this compiler would rename is not one the runtime says is read, or the other way round.
+fun buildSsa(
+    blocks: ArrayList<Block>, registers: Int, wide: WideValues, references: Array<Boolean>
+): Ssa? {
+    if (!operandsAgree(blocks, registers, wide)) return null
+    val count = blocks.size()
+    val phis = ArrayList<ArrayList<Phi>>()
+    for (b in 0..<count) phis.add(ArrayList<Phi>())
+    val ssa = Ssa(blocks, predecessors(blocks), registers, references, phis, ArrayList<Int>(), ArrayList<Int>())
+    for (r in 0..<registers) ssa.addValue(r, 0)
+    placePhis(ssa, wide)
+    rename(ssa, wide)
+    return ssa
+}
+
+private fun operandsAgree(blocks: ArrayList<Block>, registers: Int, wide: WideValues): Boolean {
+    val mine = ArrayList<Int>()
+    val marked = Array<Int>(registers)
+    var stamp = 0
+    for (block in blocks) {
+        for (node in block.nodes) {
+            if (node.site == 0) continue
+            readRegisters(node, mine)
+            stamp += 2
+            for (r in mine) {
+                if (r >= registers) return false
+                if (!wide.has(r)) marked[r] = stamp
+            }
+            for (r in node.reads) {
+                if (wide.has(r)) continue
+                if (marked[r] < stamp) return false
+                marked[r] = stamp + 1
+            }
+            for (r in mine) if (!wide.has(r) && marked[r] == stamp) return false
+        }
+    }
+    return true
+}
+
+/// A phi where definitions of a register meet and it is still read later (pruned SSA).
+private fun placePhis(ssa: Ssa, wide: WideValues) {
+    val blocks = ssa.blocks
+    val registers = ssa.registers
+    val count = blocks.size()
+    val flow = flowOf(blocks, wide)
+    val words = (registers + 63) / 64
+    val liveIn = liveness(flow, count, words)
+
+    val idom = dominators(ssa.preds)
+    val frontier = ArrayList<ArrayList<Int>>()
+    for (b in 0..<count) frontier.add(ArrayList<Int>())
+    for (b in 0..<count) {
+        if (ssa.preds[b].size() < 2) continue
+        for (p in ssa.preds[b]) {
+            var at = p
+            while (at != idom[b]) {
+                val into = frontier[at]
+                if (into.size() == 0 || into[into.size() - 1] != b) into.add(b)
+                at = idom[at]
+            }
+        }
+    }
+
+    val definers = ArrayList<ArrayList<Int>>()
+    for (r in 0..<registers) definers.add(ArrayList<Int>())
+    for (b in 0..<count) {
+        for (node in blocks[b].nodes) {
+            val dst = node.instr.dst
+            if (dst != kNoReg && !wide.has(dst)) {
+                val into = definers[dst]
+                if (into.size() == 0 || into[into.size() - 1] != b) into.add(b)
+            }
+        }
+    }
+
+    val placed = Array<Int>(count) { -1 }
+    val work = ArrayList<Int>()
+    for (r in 0..<registers) {
+        if (definers[r].size() == 0) continue
+        work.clear()
+        for (b in definers[r]) work.add(b)
+        while (work.size() > 0) {
+            val from = work.pop()
+            for (b in frontier[from]) {
+                if (placed[b] == r || !has(liveIn, b * words, r)) continue
+                placed[b] = r
+                val args = Array<Int>(ssa.preds[b].size()) { ssa.registers + r }
+                ssa.phis[b].add(Phi(ssa.addValue(r, b), args))
+                work.add(b)
+            }
+        }
+    }
+}
+
+/// Walks the dominator tree, giving every definition a value and every read the value that reaches it.
+private fun rename(ssa: Ssa, wide: WideValues) {
+    val count = ssa.blocks.size()
+    val registers = ssa.registers
+    val idom = dominators(ssa.preds)
+    val children = ArrayList<ArrayList<Int>>()
+    for (b in 0..<count) children.add(ArrayList<Int>())
+    for (b in 1..<count) children[idom[b]].add(b)
+
+    // Per register, the values that reach, the latest last; `pushed` has the registers pushed to, to undo.
+    val reaching = Array<ArrayList<Int>>(registers) { ArrayList<Int>() }
+    for (r in 0..<registers) reaching[r].add(registers + r)
+    val pushed = ArrayList<Int>()
+    val path = ArrayList<Int>()
+    val marks = ArrayList<Int>()
+    val next = Array<Int>(count)
+    val successors = ArrayList<Int>()
+
+    path.add(0)
+    var entering = true
+    while (path.size() > 0) {
+        val block = path[path.size() - 1]
+        if (entering) {
+            marks.add(pushed.size())
+            for (phi in ssa.phis[block]) {
+                val r = ssa.originOf(phi.dst)
+                reaching[r].add(phi.dst)
+                pushed.add(r)
+            }
+            renameBlock(ssa, wide, block, reaching, pushed)
+            successorsOf(ssa.blocks[block], successors)
+            for (s in successors) {
+                val preds = ssa.preds[s]
+                for (i in 0..<preds.size()) {
+                    if (preds[i] != block) continue
+                    for (phi in ssa.phis[s]) {
+                        val r = ssa.originOf(phi.dst)
+                        phi.args[i] = reaching[r][reaching[r].size() - 1]
+                    }
+                }
+            }
+        }
+        if (next[block] < children[block].size()) {
+            path.add(children[block][next[block]])
+            next[block]++
+            entering = true
+        } else {
+            val mark = marks.pop()
+            while (pushed.size() > mark) reaching[pushed.pop()].pop()
+            path.pop()
+            entering = false
+        }
+    }
+}
+
+private fun renameBlock(ssa: Ssa, wide: WideValues, block: Int, reaching: Array<ArrayList<Int>>, pushed: ArrayList<Int>) {
+    val isWide = Array<Boolean>(ssa.registers)
+    for (r in 0..<ssa.registers) isWide[r] = wide.has(r)
+    val nodes = ssa.blocks[block].nodes
+    val kept = ArrayList<Node>()
+    for (node in nodes) {
+        renameReads(node) { r ->
+            if (r >= ssa.registers || isWide[r]) r else reaching[r][reaching[r].size() - 1]
+        }
+        val instr = node.instr
+        val dst = instr.dst
+        if (dst == kNoReg || wide.has(dst)) {
+            kept.add(node)
+            continue
+        }
+        // A copy: the destination holds the value that is in the source.
+        if (instr.op == Op.Mov && ssa.isValue(instr.a) &&
+            ssa.references[ssa.originOf(instr.a)] == ssa.references[dst]
+        ) {
+            reaching[dst].add(instr.a)
+            pushed.add(dst)
+            continue
+        }
+        val value = ssa.addValue(dst, block)
+        node.instr = instr.withRegisters(value, instr.a, instr.b, instr.c)
+        reaching[dst].add(value)
+        pushed.add(dst)
+        kept.add(node)
+    }
+    ssa.blocks[block].nodes = kept
+}

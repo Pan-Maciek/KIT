@@ -99,7 +99,7 @@ private fun store(dst: Int, value: Long) {
 context(asm: Assembler, body: BodyState)
 private fun emitBranch(instr: Instr) {
     var cond = Cond.ne
-    if (body.flagsSite == body.site - 1 && body.flagsRegister == instr.a) {
+    if (body.flagsSite == body.seq - 1 && body.flagsRegister == instr.a) {
         cond = body.flagsCond
     } else {
         val value = cached(instr.a)

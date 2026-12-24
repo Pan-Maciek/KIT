@@ -40,7 +40,7 @@ internal fun emitInteger(instr: Instr, layout: Layout): Boolean {
                 else -> if (signed) Cond.ge else Cond.ae
             }
             combine(cached(instr.a), instr, wide)  // `cmp` writes neither operand
-            body.flagsSite = body.site
+            body.flagsSite = body.seq
             body.flagsRegister = instr.dst
             body.flagsCond = cond
             if (body.flagsOnly) return true

@@ -172,6 +172,8 @@ struct JitImpl {
     struct Body {
       uint32_t block = kNoIndex;  // in `blocks`; instantiations may share one
       std::vector<PoolSlot> slots;
+      uint32_t extra_slots = 0;  // Replacement::extra_slots
+      std::vector<uint32_t> ref_slots;
     };
     struct Word {
       uint32_t body;

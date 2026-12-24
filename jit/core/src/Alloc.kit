@@ -39,7 +39,7 @@ internal fun emitArrayNew(instr: Instr, layout: Layout): Boolean {
     checkLength(instr, layout)
     // Elements of no storage type are structs, which only the runtime lays out.
     if (layout.heap.stressed != 0 || instr.type == TypeKind.Param || instr.type == TypeKind.Struct) {
-        allocate(Alloc.Array, instr.dst, layout)
+        allocate(Alloc.Array, instr.typeRegister, layout)
     } else {
         val miss = asm.label()
         val done = asm.label()
@@ -54,13 +54,13 @@ internal fun emitArrayNew(instr: Instr, layout: Layout): Boolean {
         add(rcx, layout.heap.arrayData + 7)
         and(rcx, -8)
         bumpSized(layout, miss)
-        runtimeValue(rdi, ValueKind.RegMtOff, instr.dst, 0)
+        runtimeValue(rdi, ValueKind.RegMtOff, instr.typeRegister, 0)
         mov(ptr(rax), rdi)
         mov(ptr(rax, layout.heap.arrayLength), rdx)  // the length, and no padding
         sub(rcx, layout.heap.arrayData)
         zeroWords(layout.heap.arrayData, done)
         asm.bind(done)
-        body.allocationMiss(miss, done, Alloc.Array, instr.dst)
+        body.allocationMiss(miss, done, Alloc.Array, instr.typeRegister)
     }
     mov(slot(instr.dst), rax)
     return true
@@ -72,7 +72,7 @@ context(asm: Assembler, body: BodyState)
 internal fun emitNewInline(instr: Instr, layout: Layout) {
     checkLength(instr, layout)
     if (layout.heap.stressed != 0) {
-        allocate(Alloc.Inline, instr.dst, layout)
+        allocate(Alloc.Inline, instr.typeRegister, layout)
     } else {
         val miss = asm.label()
         val done = asm.label()
@@ -86,11 +86,11 @@ internal fun emitNewInline(instr: Instr, layout: Layout) {
         zeroWords(8, done)
         asm.bind(done)
         val ready = asm.label()
-        runtimeValue(rdi, ValueKind.RegMtOff, instr.dst, 0)
+        runtimeValue(rdi, ValueKind.RegMtOff, instr.typeRegister, 0)
         mov(ptr(rax), rdi)
         mov(ptr(rax, instr.lengthOffset), edx)
         asm.bind(ready)
-        body.allocationMiss(miss, ready, Alloc.Inline, instr.dst)
+        body.allocationMiss(miss, ready, Alloc.Inline, instr.typeRegister)
     }
     mov(slot(instr.dst), rax)
 }
@@ -100,7 +100,7 @@ context(asm: Assembler, body: BodyState)
 internal fun emitArrayFreeze(instr: Instr, layout: Layout) {
     mov(rax, slot(instr.a))
     checkNotNull(instr, layout)
-    runtimeValue(rcx, ValueKind.RegMtOff, instr.dst, 0)
+    runtimeValue(rcx, ValueKind.RegMtOff, instr.typeRegister, 0)
     mov(ptr(rax), ecx)  // the header's flags stay
     mov(slot(instr.dst), rax)
 }
@@ -150,9 +150,12 @@ internal fun emitClosureNew(instr: Instr, site: ClosureSite, layout: Layout) {
 /// Leaves the length of `a` in edx, faulting if it is negative.
 context(asm: Assembler, body: BodyState)
 private fun checkLength(instr: Instr, layout: Layout) {
-    mov(edx, ptr(rbx, instr.a * 8))
+    mov(eax, ptr(rbx, instr.a * 8))
+    mov(edx, eax)
     test(edx, edx)
-    jcc(Cond.s, fault(layout.heap.raiseNegativeLength))
+    val negative = asm.label()
+    jcc(Cond.s, negative)
+    body.outOfBounds(negative, layout.heap.raiseNegativeLength, instr.faultA, -1)
 }
 
 /// Takes `size` bytes off the allocation buffer, leaving them at rax. It clobbers rcx and rdx.

@@ -386,9 +386,31 @@ machine with other work on it, so read differences under 10% as noise:
 Building the compiler takes 5 to 10% longer. To beat tiered code, and so to be on by default, it needs what the
 C++ tiers have and it lacks: inlining (`collections`, `ssa`), and moving work out of loops (`licm`). Next:
 
-1. SSA from the described bodies, with phis as moves between the same registers the allocator now hands out.
-2. Inlining of direct and one-target calls, which the host has to describe callees for.
-3. Simplification, value numbering and loop-invariant code on the SSA.
+**J6, second slice: SSA.** A body with a loop, no handler and no `.try` call now goes through SSA form before the
+registers are pinned ([how](kit-jit-frames.md#ssa-form)): copy propagation, trivial phis, reuse of arithmetic, lengths
+and loads, null checks already made, and loop-invariant code moved to preheaders. Loop headers are aligned to 16
+bytes. The compiler built this way passes the language tests under GC verification and makes the same images. CPU
+time in ms of built programs, best of 7, i7-8700K, with other work on the machine:
+
+| | Tier 0, no tier-up | Pins alone | SSA and pins | Tier 0 and the C++ JIT's tiers |
+|---|---|---|---|---|
+| `ssa` | 610 | 557 | 356 | 238 |
+| `licm` | 442 | 309 | 268 | 109 |
+| `strings` | 322 | 274 | 245 | 207 |
+| `primes` | 961 | 953 | 832 | 828 |
+| `collatz` | 661 | 419 | 415 | 367 |
+| `sort 20000` | 377 | 210 | 243 | 233 |
+| `collections` | 689 | 680 | 697 | 377 |
+| `binary_trees 16` | 434 | 506 | 539 | 409 |
+
+Tight loops move by tens of percent with where their code lands: `sort` took 209 ms with headers aligned to 32 bytes,
+which made `ssa` twice as slow, and 295 ms unaligned. `binary_trees` is slower than unoptimized code because more is
+promoted: a slot keeps the reference it held until something else is written there.
+
+Next:
+
+1. Inlining of direct and one-target calls (`collections`, `ssa`).
+2. More simplification on the SSA: value numbering of loads across blocks, bounds checks, induction variables (`licm`).
 
 #### Left for before J7: a checked-in pair
 

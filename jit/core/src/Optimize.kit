@@ -1,0 +1,364 @@
+package jit.core
+
+import kit.collection.*
+import kit.core.*
+
+// The passes over [Ssa]: drop phis that pick between one value, reuse what was already computed or
+// loaded, move what a loop computes afresh each time to its preheader, and drop what nothing reads.
+
+/// Runs them all. `nonNullParams` says of each register whether it is a parameter that cannot be null.
+fun optimizeSsa(ssa: Ssa, wide: WideValues, nonNullParams: Array<Boolean>) {
+    val facts = Facts(ssa, nonNullParams)
+    removeTrivialPhis(ssa, facts)
+    reuse(ssa, wide, facts)
+    facts.applyReplacements()
+    removeTrivialPhis(ssa, facts)
+    hoist(ssa, wide, facts)
+    removeDead(ssa)
+}
+
+/// What is known of the values.
+private class Facts(val ssa: Ssa, nonNullParams: Array<Boolean>) {
+    /// The value that stands in for each one, or -1.
+    val replacements = Array<Int>(ssa.values()) { -1 }
+    /// Whether the value is not null wherever it is.
+    val nonNull = Array<Boolean>(ssa.values()) { it < ssa.registers && nonNullParams[it] }
+    /// A block that reads through the value, after which it is not null, or -1.
+    val dereferencedIn = Array<Int>(ssa.values()) { -1 }
+
+    fun resolve(operand: Int): Int {
+        var at = operand
+        while (ssa.isValue(at) && replacements[at - ssa.registers] >= 0) at = replacements[at - ssa.registers]
+        return at
+    }
+
+    fun replace(value: Int, by: Int) {
+        replacements[value - ssa.registers] = by
+    }
+
+    fun applyReplacements() {
+        for (block in 0..<ssa.blocks.size()) {
+            for (node in ssa.blocks[block].nodes) renameReads(node) { resolve(it) }
+            for (phi in ssa.phis[block]) {
+                for (i in phi.args.indices) phi.args[i] = resolve(phi.args[i])
+            }
+        }
+    }
+}
+
+/// A phi of one value and perhaps itself is that value.
+private fun removeTrivialPhis(ssa: Ssa, facts: Facts) {
+    var changed = true
+    while (changed) {
+        changed = false
+        for (block in 0..<ssa.blocks.size()) {
+            val kept = ArrayList<Phi>()
+            for (phi in ssa.phis[block]) {
+                var only = -1
+                var several = false
+                for (arg in phi.args) {
+                    val value = facts.resolve(arg)
+                    if (value == phi.dst) continue
+                    if (only >= 0 && value != only) several = true
+                    only = value
+                }
+                if (several || only < 0) {
+                    kept.add(phi)
+                } else {
+                    facts.replace(phi.dst, only)
+                    changed = true
+                }
+            }
+            ssa.phis[block] = kept
+        }
+    }
+    facts.applyReplacements()
+}
+
+private fun isConstant(instr: Instr): Boolean = when (instr.op) {
+    Op.ConstI32, Op.ConstI64, Op.ConstF64, Op.ConstBool, Op.ConstNull -> true
+    else -> false
+}
+
+/// Arithmetic that depends on its operands alone and cannot fail.
+private fun isPureArithmetic(instr: Instr): Boolean = when (instr.family) {
+    Family.Add, Family.Sub, Family.Mul, Family.And, Family.Or, Family.Xor, Family.Shl, Family.Shr,
+        Family.Ushr, Family.Neg -> true
+    Family.Div -> instr.type == TypeKind.F64 || safeDivisor(instr)
+    Family.Rem -> instr.type != TypeKind.F64 && safeDivisor(instr)
+    Family.Convert -> isInlineConversion(instr.op)
+    Family.None -> when (instr.op) {
+        Op.Not -> true
+        Op.I32ToI64, Op.I64ToI32, Op.I32ToF64, Op.I64ToF64, Op.I32ToI8, Op.I32ToU8, Op.I32ToI16,
+            Op.I32ToU16, Op.I32ToChar, Op.I32ToU32, Op.U32ToI32, Op.I64ToU64, Op.U64ToI64, Op.U32ToI64,
+            Op.U32ToU64, Op.U64ToU32, Op.U32ToF64, Op.U64ToF64 -> true
+        else -> false
+    }
+    else -> false
+}
+
+private fun safeDivisor(instr: Instr): Boolean = instr.immB && instr.imm != 0L && instr.imm != -1L
+
+private fun isComparison(instr: Instr): Boolean = when (instr.family) {
+    Family.Eq, Family.Ne, Family.Lt, Family.Le, Family.Gt, Family.Ge -> true
+    else -> false
+}
+
+/// The length of an array or string, which never changes.
+private fun isLength(instr: Instr): Boolean =
+    instr.op == Op.ArrayLen || instr.op == Op.StringLen || instr.op == Op.FieldArrayLen
+
+private fun isLoad(instr: Instr): Boolean =
+    (instr.family == Family.FieldLoad || instr.family == Family.ArrayLoad) && instr.type != TypeKind.Param
+
+/// Whether `a` is a reference the instruction reads through, faulting if it is null.
+private fun dereferences(instr: Instr): Boolean = when (instr.family) {
+    Family.FieldLoad, Family.FieldStore, Family.ArrayLoad, Family.ArrayStore -> true
+    else -> isLength(instr) || instr.op == Op.NonNull
+}
+
+private fun makesObject(instr: Instr): Boolean = when (instr.op) {
+    Op.New, Op.NewInline, Op.ConstStr, Op.ConstObj, Op.ConstEntries, Op.ClosureNew, Op.NonNull -> true
+    else -> instr.family == Family.ArrayNew
+}
+
+/// Whether the instruction may change what a load finds.
+private fun writesMemory(instr: Instr, wide: WideValues): Boolean =
+    instr.family == Family.FieldStore || instr.family == Family.ArrayStore || !keepsCache(instr, wide)
+
+private fun key(instr: Instr): String {
+    val second = if (instr.immB) "#${instr.imm}" else "${instr.b}"
+    return "${instr.op.raw} ${instr.type.raw} ${instr.a} $second ${instr.offset} ${instr.flags and 1}"
+}
+
+/// Walking the dominator tree: a computation or a length that a dominating block has is that one's
+/// value, and so is a load that the same block has, with nothing written in between. What has been
+/// read through is not tested for null again.
+private fun reuse(ssa: Ssa, wide: WideValues, facts: Facts) {
+    val count = ssa.blocks.size()
+    val idom = dominators(ssa.preds)
+    val children = ArrayList<ArrayList<Int>>()
+    for (b in 0..<count) children.add(ArrayList<Int>())
+    for (b in 1..<count) children[idom[b]].add(b)
+
+    val computed = HashMap<String, Int>()
+    val added = ArrayList<String>()
+    // Values known not to be null in the blocks under the one being walked, as a count per value.
+    val known = Array<Boolean>(ssa.values())
+    val learned = ArrayList<Int>()
+    val path = ArrayList<Int>()
+    val marks = ArrayList<Int>()
+    val learnedMarks = ArrayList<Int>()
+    val next = Array<Int>(count)
+    path.add(0)
+    var entering = true
+    while (path.size() > 0) {
+        val block = path[path.size() - 1]
+        if (entering) {
+            marks.add(added.size())
+            learnedMarks.add(learned.size())
+            reuseInBlock(ssa, wide, facts, block, computed, added, known, learned)
+        }
+        if (next[block] < children[block].size()) {
+            path.add(children[block][next[block]])
+            next[block]++
+            entering = true
+        } else {
+            val mark = marks.pop()
+            while (added.size() > mark) computed.remove(added.pop())
+            val learnedMark = learnedMarks.pop()
+            while (learned.size() > learnedMark) known[learned.pop()] = false
+            path.pop()
+            entering = false
+        }
+    }
+}
+
+private fun reuseInBlock(ssa: Ssa, wide: WideValues, facts: Facts, block: Int, computed: HashMap<String, Int>, added: ArrayList<String>,
+    known: Array<Boolean>, learned: ArrayList<Int>
+) {
+    var loads = HashMap<String, Int>()
+    val kept = ArrayList<Node>()
+    for (node in ssa.blocks[block].nodes) {
+        renameReads(node) { facts.resolve(it) }
+        val instr = node.instr
+        val dst = instr.dst
+        if (ssa.isValue(dst) && (isPureArithmetic(instr) || isLength(instr))) {
+            val name = key(instr)
+            if (computed.containsKey(name)) {
+                facts.replace(dst, computed[name]!!)
+                continue
+            }
+            computed[name] = dst
+            added.add(name)
+        } else if (ssa.isValue(dst) && isLoad(instr)) {
+            val name = key(instr)
+            if (loads.containsKey(name)) {
+                facts.replace(dst, loads[name]!!)
+                continue
+            }
+            loads[name] = dst
+        }
+        if (dereferences(instr) && ssa.isValue(instr.a)) {
+            val object_ = instr.a - ssa.registers
+            if (known[object_] || facts.nonNull[object_]) {
+                node.instr = instr.withNonNull()
+            } else {
+                known[object_] = true
+                learned.add(object_)
+            }
+            if (facts.dereferencedIn[object_] < 0) facts.dereferencedIn[object_] = block
+        }
+        if (makesObject(instr) && ssa.isValue(dst)) facts.nonNull[dst - ssa.registers] = true
+        if (writesMemory(node.instr, wide)) loads = HashMap<String, Int>()
+        kept.add(node)
+    }
+    ssa.blocks[block].nodes = kept
+}
+
+/// Moves to each loop's preheader what comes out the same on every iteration and cannot fail there:
+/// arithmetic, and the lengths and fields of objects known not to be null, the latter only if nothing
+/// in the loop writes memory.
+private fun hoist(ssa: Ssa, wide: WideValues, facts: Facts) {
+    val idom = dominators(ssa.preds)
+    val definers = Array<Node?>(ssa.values()) { null }
+    for (block in 0..<ssa.blocks.size()) {
+        for (node in ssa.blocks[block].nodes) {
+            if (ssa.isValue(node.instr.dst)) definers[node.instr.dst - ssa.registers] = node
+        }
+    }
+    for (loop in loopsOf(ssa.preds)) {
+        var preheader = -1
+        var entries = 0
+        for (p in ssa.preds[loop.header]) {
+            if (!loop.contains[p]) {
+                preheader = p
+                entries++
+            }
+        }
+        if (entries != 1) continue
+        var writes = false
+        for (block in loop.blocks) {
+            for (node in ssa.blocks[block].nodes) if (writesMemory(node.instr, wide)) writes = true
+        }
+        val moved = ArrayList<Node>()
+        for (block in loop.blocks) {
+            val kept = ArrayList<Node>()
+            for (node in ssa.blocks[block].nodes) {
+                if (!canHoist(ssa, wide, facts, idom, loop, definers, node, preheader, writes)) {
+                    kept.add(node)
+                    continue
+                }
+                // Constants it reads go along: they are computed in the loop only because it was there.
+                val operands = ArrayList<Int>()
+                readRegisters(node, operands)
+                for (operand in operands) {
+                    if (ssa.isValue(operand) && loop.contains[ssa.definition(operand)]) {
+                        val constant = definers[operand - ssa.registers]!!
+                        remove(ssa.blocks[ssa.definition(operand)], constant, kept, ssa.definition(operand) == block)
+                        moved.add(constant)
+                        ssa.move(operand, preheader)
+                    }
+                }
+                moved.add(node)
+                ssa.move(node.instr.dst, preheader)
+            }
+            ssa.blocks[block].nodes = kept
+        }
+        if (moved.size() == 0) continue
+        val into = ssa.blocks[preheader].nodes
+        val jump = into.pop()
+        for (node in moved) into.add(node)
+        into.add(jump)
+    }
+}
+
+private fun remove(block: Block, node: Node, kept: ArrayList<Node>, current: Boolean) {
+    val from = if (current) kept else block.nodes
+    val rest = ArrayList<Node>()
+    for (other in from) if (other !== node) rest.add(other)
+    if (current) {
+        kept.clear()
+        for (other in rest) kept.add(other)
+    } else {
+        block.nodes = rest
+    }
+}
+
+private fun canHoist(ssa: Ssa, wide: WideValues, facts: Facts, idom: Array<Int>, loop: Loop, definers: Array<Node?>, node: Node, preheader: Int,
+    writes: Boolean
+): Boolean {
+    val instr = node.instr
+    if (!ssa.isValue(instr.dst)) return false
+    if (!isPureArithmetic(instr)) {
+        val field = instr.family == Family.FieldLoad && isLoad(instr) && !instr.checkLoad && !writes
+        if (!field && !isLength(instr)) return false
+        if (!ssa.isValue(instr.a)) return false
+        val object_ = instr.a - ssa.registers
+        val read = facts.dereferencedIn[object_]
+        if (!facts.nonNull[object_] && (read < 0 || loop.contains[read] || !dominates(idom, read, preheader))) {
+            return false
+        }
+        node.instr = instr.withNonNull()
+    }
+    val operands = ArrayList<Int>()
+    readRegisters(node, operands)
+    for (operand in operands) {
+        if (!ssa.isValue(operand)) return false
+        if (!loop.contains[ssa.definition(operand)]) continue
+        val definer = definers[operand - ssa.registers]
+        if (definer == null || !isConstant(definer.instr)) return false
+    }
+    return true
+}
+
+private fun isRemovable(instr: Instr): Boolean =
+    isPureArithmetic(instr) || isConstant(instr) || isComparison(instr) || instr.op == Op.Default ||
+        (isLength(instr) && instr.nonNull)
+
+/// Drops the computations and phis whose values nothing with an effect reads, however indirectly.
+private fun removeDead(ssa: Ssa) {
+    val definers = Array<Node?>(ssa.values()) { null }
+    val phiOf = Array<Phi?>(ssa.values()) { null }
+    val used = Array<Boolean>(ssa.values())
+    val work = ArrayList<Int>()
+    val operands = ArrayList<Int>()
+    val use: (Int) -> Unit = { operand ->
+        if (ssa.isValue(operand) && !used[operand - ssa.registers]) {
+            used[operand - ssa.registers] = true
+            work.add(operand)
+        }
+    }
+    for (block in 0..<ssa.blocks.size()) {
+        for (phi in ssa.phis[block]) phiOf[phi.dst - ssa.registers] = phi
+        for (node in ssa.blocks[block].nodes) {
+            val dst = node.instr.dst
+            if (ssa.isValue(dst)) definers[dst - ssa.registers] = node
+            if (!ssa.isValue(dst) || !isRemovable(node.instr)) {
+                readRegisters(node, operands)
+                for (operand in operands) use(operand)
+            }
+        }
+    }
+    while (work.size() > 0) {
+        val value = work.pop() - ssa.registers
+        val phi = phiOf[value]
+        if (phi != null) for (arg in phi.args) use(arg)
+        val node = definers[value]
+        if (node != null && isRemovable(node.instr)) {
+            readRegisters(node, operands)
+            for (operand in operands) use(operand)
+        }
+    }
+    for (block in 0..<ssa.blocks.size()) {
+        val nodes = ArrayList<Node>()
+        for (node in ssa.blocks[block].nodes) {
+            val dst = node.instr.dst
+            if (!ssa.isValue(dst) || !isRemovable(node.instr) || used[dst - ssa.registers]) nodes.add(node)
+        }
+        ssa.blocks[block].nodes = nodes
+        val phis = ArrayList<Phi>()
+        for (phi in ssa.phis[block]) if (used[phi.dst - ssa.registers]) phis.add(phi)
+        ssa.phis[block] = phis
+    }
+}

@@ -62,6 +62,9 @@ struct CodeBlock {
 struct Replacement {
   CodeBlock block;
   std::vector<PoolSlot> slots;
+  // What the code needs of the frame past the body's own slots, and which of those hold references.
+  uint32_t extra_slots = 0;
+  std::vector<uint32_t> ref_slots;
 };
 
 }  // namespace kit

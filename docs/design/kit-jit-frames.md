@@ -156,11 +156,32 @@ cache answers for a pinned register with no load and no store.
 - **Around a call.** Before an instruction that may call (all that `keepsCache` does not list), the live pinned
   registers are stored, the pins are off while the template runs on slots, and the live ones are loaded again. So
   the GC, stack traces and callees see what they always did.
-- **Liveness** comes from what each instruction reads, which the host sends (`for_each_read`), so Kit keeps no
-  second table of operands.
+- **Liveness** comes from what each instruction reads, which the host sends (`for_each_read`).
 - **No pins** in a body with handlers or a `.try` call.
 - **No counters** in a body with pins: the C++ JIT's code would not know of them, so it never tiers up. That is why
   the option is off by default.
+
+### SSA form
+
+Before pinning, a body with a loop, no handler and no `.try` call is rewritten
+([Ssa.kit](../../jit/core/src/Ssa.kit), [Optimize.kit](../../jit/core/src/Optimize.kit),
+[Lower.kit](../../jit/core/src/Lower.kit)). The IR itself stays non-SSA; this form exists only in the JIT.
+
+- **Values.** Every write of a scalar register makes a value, with phis where paths meet. A `mov` disappears. Wide
+  registers are memory and keep their numbers. The host's list of reads is checked against Kit's own table of
+  operands; a body where they differ is left alone.
+- **Passes.** Trivial phis go; arithmetic that cannot fail and lengths are reused from dominating blocks, loads
+  within a block; a null check already made is dropped; what a loop computes afresh each time moves to its
+  preheader, if it cannot fail there; unused values go.
+- **Back to registers.** A value takes the register it was made from where nothing else live needs it, else a new
+  one in a slot past the frame's own. Phis left in different registers become moves on their edges.
+- **What the host is told.** The code comes with how many slots it adds and which of them hold references; the
+  image keeps both per body (`SavedBody`), and loading the code grows the frame and its reference map. Kit zeroes
+  the new reference slots in the prologue. Code that is not loaded leaves the body's frame as it was.
+- **What keeps its registers.** Stack traces and faults name the original instruction. A bounds or negative length
+  fault reads its operands from that instruction's slots, so the code stores them there before it raises;
+  `cast` and `ref.view` are not renamed. An allocation is of the type of the instruction's original destination.
+- **No counters**, as with pins.
 
 ## Exceptions
 

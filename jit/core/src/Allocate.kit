@@ -47,9 +47,9 @@ internal fun loadPins(table: Array<Int>, position: Int) {
     }
 }
 
-/// What allocation needs of a body: per instruction what it writes and reads, per block its
-/// instructions, its successors and whether a loop starts at it.
-private class Flow(
+/// What liveness needs of a body: per instruction what it writes and reads, per block its
+/// instructions and its successors.
+internal class Flow(
     val starts: Array<Int>,  // of each block, the index of its first instruction, then the total
     val dst: ArrayList<Int>,
     val readStarts: ArrayList<Int>,
@@ -57,71 +57,50 @@ private class Flow(
     val isMove: ArrayList<Boolean>,
     val calls: ArrayList<Boolean>,  // the instruction may call: pins are stored and loaded around it
     val successorStarts: Array<Int>,
-    val successors: ArrayList<Int>,
-    val headers: Array<Boolean>
+    val successors: ArrayList<Int>
 )
 
-/// Reads the blocks of the body at the cursor and leaves the cursor where it was. Null if it has a `.try`
-/// call, whose block ends in the call: there is no place to load the pins before it goes on.
-private fun scan(input: Input, blockCount: Int, wide: WideValues): Flow? {
-    val from = input.position
-    val starts = Array<Int>(blockCount + 1)
-    val successorStarts = Array<Int>(blockCount + 1)
-    val headers = Array<Boolean>(blockCount)
+/// The flow of `blocks`, by what the runtime or [lower] says each instruction reads.
+internal fun flowOf(blocks: ArrayList<Block>, wide: WideValues): Flow {
+    val starts = Array<Int>(blocks.size() + 1)
+    val successorStarts = Array<Int>(blocks.size() + 1)
     val flow = Flow(
         starts, ArrayList<Int>(), ArrayList<Int>(), ArrayList<Int>(), ArrayList<Boolean>(),
-        ArrayList<Boolean>(), successorStarts, ArrayList<Int>(), headers
+        ArrayList<Boolean>(), successorStarts, ArrayList<Int>()
     )
-    var tries = false
-    for (block in 0..<blockCount) {
-        headers[block] = input.int() != 0
-        input.int()
-        val count = input.int()
+    val successors = ArrayList<Int>()
+    for (block in 0..<blocks.size()) {
         starts[block] = flow.dst.size()
         successorStarts[block] = flow.successors.size()
-        for (at in 0..<count) {
-            val instr = input.instr()
-            if (isTryCall(instr.op)) tries = true
-            if (isCall(instr.op)) input.call(isTryCall(instr.op))
-            if (instr.op == Op.Switch) {
-                val table = input.switch()
-                flow.successors.add(table.fallback)
-                for (target in table.targets) flow.successors.add(target)
-            }
-            if (instr.op == Op.ClosureNew) input.closure()
-            if (instr.op == Op.Jmp) flow.successors.add(instr.b)
-            if (instr.op == Op.Br) {
-                flow.successors.add(instr.b)
-                flow.successors.add(instr.c)
-            }
-            flow.dst.add(instr.dst)
-            flow.isMove.add(instr.op == Op.Mov)
-            flow.calls.add(!keepsCache(instr, wide))
+        successorsOf(blocks[block], successors)
+        for (s in successors) flow.successors.add(s)
+        for (node in blocks[block].nodes) {
+            flow.dst.add(node.instr.dst)
+            flow.isMove.add(node.instr.op == Op.Mov)
+            flow.calls.add(!keepsCache(node.instr, wide))
             flow.readStarts.add(flow.reads.size())
-            val reads = input.int()
-            for (i in 0..<reads) flow.reads.add(input.int())
+            for (r in node.reads) flow.reads.add(r)
         }
     }
-    starts[blockCount] = flow.dst.size()
-    successorStarts[blockCount] = flow.successors.size()
+    starts[blocks.size()] = flow.dst.size()
+    successorStarts[blocks.size()] = flow.successors.size()
     flow.readStarts.add(flow.reads.size())
-    input.seek(from)
-    return if (tries) null else flow
+    return flow
 }
 
-private fun has(bits: Array<Long>, base: Int, at: Int): Boolean =
+internal fun has(bits: Array<Long>, base: Int, at: Int): Boolean =
     bits[base + at / 64] and (1L shl (at and 63)) != 0L
 
-private fun put(bits: Array<Long>, base: Int, at: Int) {
+internal fun put(bits: Array<Long>, base: Int, at: Int) {
     bits[base + at / 64] = bits[base + at / 64] or (1L shl (at and 63))
 }
 
-private fun drop(bits: Array<Long>, base: Int, at: Int) {
+internal fun drop(bits: Array<Long>, base: Int, at: Int) {
     bits[base + at / 64] = bits[base + at / 64] and (-1L xor (1L shl (at and 63)))
 }
 
 /// What is live at the start of each block, `words` words for each.
-private fun liveness(flow: Flow, blockCount: Int, words: Int): Array<Long> {
+internal fun liveness(flow: Flow, blockCount: Int, words: Int): Array<Long> {
     val liveIn = Array<Long>(blockCount * words)
     val live = Array<Long>(words)
     var changed = true
@@ -144,7 +123,7 @@ private fun liveness(flow: Flow, blockCount: Int, words: Int): Array<Long> {
     return liveIn
 }
 
-private fun liveOut(flow: Flow, liveIn: Array<Long>, block: Int, live: Array<Long>) {
+internal fun liveOut(flow: Flow, liveIn: Array<Long>, block: Int, live: Array<Long>) {
     for (w in 0..<live.size) live[w] = 0L
     for (s in flow.successorStarts[block]..<flow.successorStarts[block + 1]) {
         val base = flow.successors[s] * live.size
@@ -160,25 +139,19 @@ private fun step(flow: Flow, at: Int, live: Array<Long>) {
 }
 
 /// How much an instruction of each block counts: eight times as much for each loop around it, up to
-/// three. A loop is the blocks from a header to the last one that jumps back to it.
-private fun weights(flow: Flow, blockCount: Int): Array<Int> {
-    val depth = Array<Int>(blockCount)
-    for (header in 0..<blockCount) {
-        if (!flow.headers[header]) continue
-        var last = -1
-        for (block in header..<blockCount) {
-            for (s in flow.successorStarts[block]..<flow.successorStarts[block + 1]) {
-                if (flow.successors[s] == header) last = block
-            }
-        }
-        for (block in header..last) depth[block]++
+/// three.
+private fun weights(blocks: ArrayList<Block>): Array<Int> {
+    val depth = Array<Int>(blocks.size())
+    for (loop in loopsOf(predecessors(blocks))) {
+        for (block in loop.blocks) depth[block]++
     }
-    return Array<Int>(blockCount) { 1 shl 3 * (if (depth[it] > 3) 3 else depth[it]) }
+    return Array<Int>(blocks.size()) { 1 shl 3 * (if (depth[it] > 3) 3 else depth[it]) }
 }
 
-/// The registers to pin in the body at the cursor, or null if there is none. It does not move the cursor.
-fun assign(input: Input, registers: Int, blockCount: Int, wide: WideValues): Assignment? {
-    val flow = scan(input, blockCount, wide) ?: return null
+/// The registers to pin in a body of laid out blocks, or null if there is none.
+fun assign(blocks: ArrayList<Block>, registers: Int, wide: WideValues): Assignment? {
+    val blockCount = blocks.size()
+    val flow = flowOf(blocks, wide)
     val total = flow.dst.size()
     val words = (registers + 63) / 64
     if (words == 0) return null
@@ -186,7 +159,7 @@ fun assign(input: Input, registers: Int, blockCount: Int, wide: WideValues): Ass
 
     // What a register is worth: its reads and writes, less its stores and loads around calls.
     val worth = Array<Int>(registers)
-    val weight = weights(flow, blockCount)
+    val weight = weights(blocks)
     val live = Array<Long>(words)
     for (block in 0..<blockCount) {
         liveOut(flow, liveIn, block, live)

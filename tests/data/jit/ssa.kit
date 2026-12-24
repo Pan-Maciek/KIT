@@ -1,0 +1,100 @@
+// Loops that the Kit JIT rewrites in SSA form (KIT_AOT_OPT, jit/core Ssa.kit): values that no longer
+// fit their registers, references among them, and the fault of an index that was renamed.
+import kit.io.*
+
+class Node(val value: Int, val next: Node?)
+
+class Cell(var value: Int)
+
+// Phis that trade places: moves that have to happen at once.
+fun rotate(n: Int): Int {
+    var a = 1
+    var b = 2
+    var c = 3
+    for (i in 0..<n) {
+        val first = a
+        a = b
+        b = c
+        c = first
+    }
+    return a * 100 + b * 10 + c
+}
+
+// The value from before an update is still read after it.
+fun lagging(n: Int): Long {
+    var x = 0L
+    var total = 0L
+    for (i in 0..<n) {
+        val before = x
+        x = x * 3L + i.toLong()
+        total += x - before
+    }
+    return total
+}
+
+// The same for references, with collections while both are live.
+fun trail(n: Int): Long {
+    var head: Node? = null
+    var older: Node? = null
+    var total = 0L
+    for (i in 0..<n) {
+        val previous = head
+        head = Node(i, null)
+        val garbage = Array<Long>(500)
+        garbage[i % 500] = 1L
+        total += garbage[i % 500] + ((previous?.value ?: 0) + (older?.value ?: 0) + head.value).toLong()
+        older = previous
+    }
+    return total
+}
+
+// A length, a field and a product that do not change in the loop, and a field that does.
+fun invariants(a: Array<Int>, scale: Cell, sum: Cell, rounds: Int, factor: Int): Int {
+    for (r in 0..<rounds) {
+        for (i in 0..<a.size) {
+            sum.value += a[i] * scale.value + factor * 7
+        }
+    }
+    return sum.value
+}
+
+// The second read has to see what the loop wrote between the two.
+fun aliased(a: Cell, b: Cell, n: Int): Int {
+    var seen = 0
+    for (i in 0..<n) {
+        val before = a.value
+        b.value = before + 1
+        seen += a.value - before
+    }
+    return seen
+}
+
+// A loop that is never entered must not run what was moved out of it.
+fun empty(a: Array<Int>?, n: Int): Int {
+    var s = 0
+    for (i in 0..<n) s += a!!.size
+    return s
+}
+
+fun beyond(a: Array<Int>): Int {
+    var at = 0
+    var before = 0
+    var s = 0
+    while (true) {
+        before = at
+        at = at + 2
+        s += a[at] + before
+    }
+}
+
+fun main() {
+    println(rotate(1000))
+    println(lagging(30))
+    println(trail(30000))
+    println(invariants(arrayOf(1, 2, 3, 4), Cell(3), Cell(0), 1000, 2))
+    val shared = Cell(0)
+    println(aliased(shared, shared, 100))
+    println(aliased(Cell(5), Cell(0), 100))
+    println(empty(null, 0))
+    println(beyond(Array<Int>(9) { i -> i }))
+}

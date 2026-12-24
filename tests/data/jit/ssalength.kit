@@ -1,0 +1,13 @@
+// A negative length that is a value of SSA form (KIT_AOT_OPT): the message reads it from a slot.
+import kit.io.*
+
+fun main() {
+    var size = 10
+    var total = 0
+    while (true) {
+        val a = Array<Int>(size)
+        total += a.size
+        println(total)
+        size = size - 3
+    }
+}

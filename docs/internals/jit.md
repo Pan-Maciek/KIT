@@ -81,8 +81,8 @@ the same property.
 
 - **Tier 0 is made by the Kit JIT** (`jit/core`, [below](#who-makes-tier-0-code)). `kit build` precompiles with it
   too. The C++ templates make tiers 1 to 3, and tier 0 with `KIT_JIT_KIT=0` or for a body named by
-  `KIT_JIT_DUMP`. `KIT_AOT_OPT=1` makes `kit build` keep
-  [registers across blocks](../design/kit-jit-frames.md#registers-across-blocks). They use `asmjit::x86::Assembler` (not `Compiler`): pure templates with fixed registers, owned by
+  `KIT_JIT_DUMP`. `KIT_AOT_OPT=1` makes `kit build` optimize bodies with loops:
+  [SSA form](../design/kit-jit-frames.md#ssa-form) and [registers across blocks](../design/kit-jit-frames.md#registers-across-blocks). They use `asmjit::x86::Assembler` (not `Compiler`): pure templates with fixed registers, owned by
   the x86-64 `jit_backend::Backend`. x86-64 SysV only. The portable lifecycle receives only bytes, relocations, pool
   slots and block/resume offsets from the backend ([jit-porting.md](jit-porting.md)).
 - **Stubs and executable memory** need neither code generator. The entry, unwind, slow-call and resume stubs, and

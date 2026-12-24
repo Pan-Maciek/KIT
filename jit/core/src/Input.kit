@@ -18,8 +18,21 @@ struct Instr(
     val b: Int, val c: Int, val imm: Long, val offset: Int, val lengthOffset: Int,
     /// The index in the block of the last instruction that reads what this one puts in `dst`: -1 if none
     /// does, and the number of instructions if a later block does.
-    val lastUse: Int
+    val lastUse: Int,
+    /// The registers `a`, `b` and `dst` as the runtime has them, whatever they are renamed to. A fault
+    /// message reads `a` and `b` from the slots, so the values are stored there before it raises. An
+    /// allocation is of the type of register `dst`.
+    val faultA: Int, val faultB: Int, val typeRegister: Int
 ) {
+    fun withRegisters(dst: Int, a: Int, b: Int, c: Int): Instr =
+        Instr(op, family, type, flags, dst, a, b, c, imm, offset, lengthOffset, lastUse, faultA, faultB, typeRegister)
+
+    fun withLastUse(lastUse: Int): Instr =
+        Instr(op, family, type, flags, dst, a, b, c, imm, offset, lengthOffset, lastUse, faultA, faultB, typeRegister)
+
+    fun withNonNull(): Instr =
+        Instr(op, family, type, flags or 2, dst, a, b, c, imm, offset, lengthOffset, lastUse, faultA, faultB, typeRegister)
+
     val immB: Boolean get() = flags and 1 != 0
 
     /// For `is.type` and `cast`, whose `imm` names the type.
@@ -127,13 +140,6 @@ class Input(private val bytes: ReadOnlyArray<UByte>) {
 
     val hasMore: Boolean get() = at < bytes.size
 
-    /// Where the cursor is, for [seek].
-    val position: Int get() = at
-
-    fun seek(position: Int) {
-        at = position
-    }
-
     fun byte(): Int {
         val value = bytes[at].toInt()
         at++
@@ -206,19 +212,10 @@ class Input(private val bytes: ReadOnlyArray<UByte>) {
     }
 
     /// What follows every instruction, after all else, of a body to allocate registers for.
-    fun skipReads() {
-        val count = int()
-        at += count * 4
-    }
-
-    /// Whether the next instruction, after one that nothing but its reads follows, is a `br` on `register`.
-    fun branchesOn(register: Int): Boolean {
-        if (bytes[at] as Op != Op.Br) return false
-        val start = at
-        at += 8  // the four bytes and `dst`
-        val a = int()
-        at = start
-        return a == register
+    fun reads(): Array<Int> {
+        val registers = Array<Int>(int())
+        for (i in registers.indices) registers[i] = int()
+        return registers
     }
 
     fun instr(): Instr {
@@ -226,6 +223,9 @@ class Input(private val bytes: ReadOnlyArray<UByte>) {
         val family = byte() as Family
         val type = byte() as TypeKind
         val flags = byte()
-        return Instr(op, family, type, flags, int(), int(), int(), int(), long(), int(), int(), int())
+        val dst = int()
+        val a = int()
+        val b = int()
+        return Instr(op, family, type, flags, dst, a, b, int(), long(), int(), int(), int(), a, b, dst)
     }
 }

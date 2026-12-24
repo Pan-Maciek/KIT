@@ -39,7 +39,9 @@ scoped class BodyState(
     var flagsCond: Cond,
     /// The result of the comparison being emitted is read by the branch after it and nowhere else, so it
     /// only has to set the flags.
-    var flagsOnly: Boolean
+    var flagsOnly: Boolean,
+    /// Counts the instructions as they are emitted, which [site] does not follow once they have moved.
+    var seq: Int
 ) {
 
     /// The pool's word for what `kind`, `a` and `b` name, adding it if it is new.
@@ -74,9 +76,10 @@ scoped class BodyState(
 
     /// Records that the current instruction, an element access, is out of bounds at `at`. The message names
     /// the index and the length, which the runtime reads from the slots of `array` and `index`, so what the
-    /// code holds of them in rax and rcx goes there first. `index` is -1 for a constant.
-    fun outOfBounds(at: Label, array: Int, index: Int) {
-        defer(Deferred.Bounds, at.id, 0, array, index)
+    /// code holds of them in rax and rcx goes there first. `index` is -1 for a constant. A negative
+    /// length is raised the same way, with the length as `array`.
+    fun outOfBounds(at: Label, kind: Int, array: Int, index: Int) {
+        defer(Deferred.Bounds, at.id, kind, array, index)
     }
 
     /// Records that the current instruction, a `op` call of index `call`, asks the runtime for the body id

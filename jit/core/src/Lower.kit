@@ -1,0 +1,307 @@
+package jit.core
+
+import kit.collection.*
+import kit.core.*
+
+// Out of SSA: every value gets a register. It gets the one it was made from where no other value
+// there is live at the same time, which without the passes of Optimize.kit is everywhere; else a new
+// one, past the frame's slots. Phis whose arguments ended up elsewhere become moves on the edges.
+
+/// A body whose values are back in registers: `registers` counts the new ones too, and
+/// `newReferences` lists those of them that hold references.
+class Lowered(val blocks: ArrayList<Block>, val registers: Int, val newReferences: ArrayList<Int>)
+
+/// Lowers `ssa`, whose new registers start at `firstNew`.
+fun lower(ssa: Ssa, wide: WideValues, firstNew: Int): Lowered {
+    val placement = Placement(ssa, firstNew)
+    placement.run()
+    val registerOf: (Int) -> Int = { operand ->
+        if (ssa.isValue(operand)) placement.registerOf[operand - ssa.registers] else operand
+    }
+    val operands = ArrayList<Int>()
+    for (block in ssa.blocks) {
+        for (node in block.nodes) {
+            renameReads(node, registerOf)
+            val instr = node.instr
+            if (ssa.isValue(instr.dst)) node.instr = instr.withRegisters(registerOf(instr.dst), instr.a, instr.b, instr.c)
+            readRegisters(node, operands)
+            node.reads = Array<Int>(operands.size()) { operands[it] }
+        }
+    }
+
+    // Moves for the phis: at the end of the predecessor if it only goes here, else in a block on the edge.
+    val count = ssa.blocks.size()
+    var temporary = -1
+    for (block in 0..<count) {
+        if (ssa.phis[block].size() == 0) continue
+        for (i in 0..<ssa.preds[block].size()) {
+            val to = ArrayList<Int>()
+            val from = ArrayList<Int>()
+            for (phi in ssa.phis[block]) {
+                val dst = registerOf(phi.dst)
+                val src = registerOf(phi.args[i])
+                if (dst != src) {
+                    to.add(dst)
+                    from.add(src)
+                }
+            }
+            if (to.size() == 0) continue
+            if (temporary < 0) temporary = placement.newRegister(false)
+            val moves = ArrayList<Node>()
+            sequence(to, from, temporary, moves)
+            val pred = ssa.preds[block][i]
+            val nodes = ssa.blocks[pred].nodes
+            if (nodes[nodes.size() - 1].instr.op == Op.Jmp) {
+                val jump = nodes.pop()
+                for (move in moves) nodes.add(move)
+                nodes.add(jump)
+            } else {
+                val added = ssa.blocks.size()
+                moves.add(jumpTo(block))
+                retarget(ssa.blocks[pred], block, added)
+                ssa.blocks.add(Block(moves, false, -1))
+            }
+        }
+    }
+    val blocks = layout(ssa.blocks)
+    findLastUses(blocks, placement.registers, wide)
+    return Lowered(blocks, placement.registers, placement.newReferences)
+}
+
+private fun moveNode(to: Int, from: Int): Node {
+    val instr = Instr(Op.Mov, Family.None, TypeKind.Void, 0, to, from, kNoReg, kNoReg, 0L, 0, 0, -1, from, kNoReg, to)
+    return Node(instr, null, null, null, arrayOf(from), 0)
+}
+
+/// Orders moves that happen at once: one whose destination no other still reads goes first; in a
+/// cycle, one source is set aside in `temporary`.
+private fun sequence(to: ArrayList<Int>, from: ArrayList<Int>, temporary: Int, out: ArrayList<Node>) {
+    val done = Array<Boolean>(to.size())
+    var left = to.size()
+    while (left > 0) {
+        var progressed = false
+        for (i in 0..<to.size()) {
+            if (done[i]) continue
+            var read = false
+            for (k in 0..<from.size()) if (!done[k] && k != i && from[k] == to[i]) read = true
+            if (read) continue
+            out.add(moveNode(to[i], from[i]))
+            done[i] = true
+            left--
+            progressed = true
+        }
+        if (progressed) continue
+        for (i in 0..<to.size()) {
+            if (done[i]) continue
+            out.add(moveNode(temporary, from[i]))
+            from[i] = temporary
+            break
+        }
+    }
+}
+
+private fun pointCount(blocks: ArrayList<Block>): Int {
+    var total = 0
+    for (block in blocks) total += block.nodes.size() * 2 + 1
+    return total
+}
+
+/// Finds a register for every value that is used.
+private class Placement(val ssa: Ssa, firstNew: Int) {
+    var registers = firstNew
+    val newReferences = ArrayList<Int>()
+    val registerOf = Array<Int>(ssa.values()) { -1 }
+
+    private val points = pointCount(ssa.blocks)
+    private val span = (points + 63) / 64
+    private val live = Array<Long>(ssa.values() * span)
+    /// Per register, the points at which a value in it is live; null for one that has none.
+    private val taken = ArrayList<Array<Long>?>()
+    /// The new registers, by whether they hold references.
+    private val fresh = ArrayList<Int>()
+    private val freshRefers = ArrayList<Boolean>()
+
+    fun newRegister(refers: Boolean): Int {
+        val register = registers
+        registers++
+        while (taken.size() < registers) taken.add(null)
+        if (refers) newReferences.add(register)
+        fresh.add(register)
+        freshRefers.add(refers)
+        return register
+    }
+
+    fun run() {
+        findLiveness()
+        while (taken.size() < registers) taken.add(null)
+        // What a register holds on entry stays there: the prologue puts it there.
+        for (k in 0..<ssa.registers) if (used(k)) place(k, k)
+        // Each phi with what it picks between, so that no moves are needed where that can be.
+        for (block in 0..<ssa.blocks.size()) {
+            for (phi in ssa.phis[block]) {
+                val value = phi.dst - ssa.registers
+                if (registerOf[value] < 0) choose(value, -1)
+                for (arg in phi.args) {
+                    if (ssa.isValue(arg) && registerOf[arg - ssa.registers] < 0 && used(arg - ssa.registers)) {
+                        choose(arg - ssa.registers, registerOf[value])
+                    }
+                }
+            }
+        }
+        for (k in 0..<ssa.values()) if (registerOf[k] < 0 && used(k)) choose(k, -1)
+    }
+
+    private fun used(value: Int): Boolean {
+        for (w in 0..<span) if (live[value * span + w] != 0L) return true
+        return false
+    }
+
+    private fun fits(value: Int, register: Int): Boolean {
+        val there = taken[register] ?: return true
+        for (w in 0..<span) if (there[w] and live[value * span + w] != 0L) return false
+        return true
+    }
+
+    private fun place(value: Int, register: Int) {
+        registerOf[value] = register
+        val there = taken[register] ?: Array<Long>(span)
+        taken[register] = there
+        for (w in 0..<span) there[w] = there[w] or live[value * span + w]
+    }
+
+    private fun choose(value: Int, preferred: Int) {
+        val origin = ssa.origins[value]
+        val refers = ssa.references[origin]
+        if (preferred >= 0 && holds(preferred, refers) && fits(value, preferred)) {
+            place(value, preferred)
+            return
+        }
+        if (fits(value, origin)) {
+            place(value, origin)
+            return
+        }
+        for (i in 0..<fresh.size()) {
+            if (freshRefers[i] == refers && fits(value, fresh[i])) {
+                place(value, fresh[i])
+                return
+            }
+        }
+        place(value, newRegister(refers))
+    }
+
+    /// Whether `register` holds references, as `refers` says.
+    private fun holds(register: Int, refers: Boolean): Boolean {
+        if (register < ssa.registers) return ssa.references[register] == refers
+        for (i in 0..<fresh.size()) if (fresh[i] == register) return freshRefers[i] == refers
+        return false
+    }
+
+    /// Marks, for each value, the points at which it is live: one at each block's start, and two per
+    /// instruction, its reads and then its write.
+    private fun findLiveness() {
+        val count = ssa.blocks.size()
+        val words = (ssa.values() + 63) / 64
+        val liveIn = Array<Long>(count * words)
+        val current = Array<Long>(words)
+        val successors = ArrayList<Int>()
+        var changed = true
+        while (changed) {
+            changed = false
+            for (k in 0..<count) {
+                val block = count - 1 - k
+                liveAtEnd(liveIn, block, current, successors)
+                backward(block, current, -1)
+                for (phi in ssa.phis[block]) drop(current, 0, phi.dst - ssa.registers)
+                for (w in 0..<words) {
+                    if (liveIn[block * words + w] != current[w]) {
+                        liveIn[block * words + w] = current[w]
+                        changed = true
+                    }
+                }
+            }
+        }
+        var start = 0
+        for (block in 0..<count) {
+            liveAtEnd(liveIn, block, current, successors)
+            backward(block, current, start)
+            for (phi in ssa.phis[block]) put(current, 0, phi.dst - ssa.registers)
+            mark(current, start)
+            start += ssa.blocks[block].nodes.size() * 2 + 1
+        }
+    }
+
+    private fun liveAtEnd(liveIn: Array<Long>, block: Int, current: Array<Long>, successors: ArrayList<Int>) {
+        val words = current.size
+        for (w in 0..<words) current[w] = 0L
+        successorsOf(ssa.blocks[block], successors)
+        for (s in successors) {
+            for (w in 0..<words) current[w] = current[w] or liveIn[s * words + w]
+            val preds = ssa.preds[s]
+            for (i in 0..<preds.size()) {
+                if (preds[i] != block) continue
+                for (phi in ssa.phis[s]) {
+                    if (ssa.isValue(phi.args[i])) put(current, 0, phi.args[i] - ssa.registers)
+                }
+            }
+        }
+    }
+
+    /// From what is live at the end of `block` to what is live at its start, marking the points if
+    /// `start`, the block's first, is not negative.
+    private fun backward(block: Int, current: Array<Long>, start: Int) {
+        val nodes = ssa.blocks[block].nodes
+        val operands = ArrayList<Int>()
+        for (k in 0..<nodes.size()) {
+            val at = nodes.size() - 1 - k
+            val node = nodes[at]
+            val dst = node.instr.dst
+            if (ssa.isValue(dst)) {
+                if (start >= 0) {
+                    put(current, 0, dst - ssa.registers)
+                    mark(current, start + at * 2 + 2)
+                }
+                drop(current, 0, dst - ssa.registers)
+            }
+            readRegisters(node, operands)
+            for (operand in operands) if (ssa.isValue(operand)) put(current, 0, operand - ssa.registers)
+            if (start >= 0) mark(current, start + at * 2 + 1)
+        }
+    }
+
+    private fun mark(current: Array<Long>, point: Int) {
+        for (w in 0..<current.size) {
+            var bits = current[w]
+            var value = w * 64
+            while (bits != 0L) {
+                if (bits and 1L != 0L) put(live, value * span, point)
+                bits = bits ushr 1
+                value++
+            }
+        }
+    }
+}
+
+/// Sets each instruction's [Instr.lastUse] from the registers as they are now.
+private fun findLastUses(blocks: ArrayList<Block>, registers: Int, wide: WideValues) {
+    val flow = flowOf(blocks, wide)
+    val words = (registers + 63) / 64
+    val liveIn = liveness(flow, blocks.size(), words)
+    val live = Array<Long>(words)
+    val lastRead = Array<Int>(registers)
+    for (block in 0..<blocks.size()) {
+        liveOut(flow, liveIn, block, live)
+        val nodes = blocks[block].nodes
+        val size = nodes.size()
+        for (r in 0..<registers) lastRead[r] = if (has(live, 0, r)) size else -1
+        for (k in 0..<size) {
+            val at = size - 1 - k
+            val node = nodes[at]
+            val dst = node.instr.dst
+            if (dst != kNoReg && !wide.has(dst)) {
+                node.instr = node.instr.withLastUse(lastRead[dst])
+                lastRead[dst] = -1
+            }
+            for (r in node.reads) if (!wide.has(r) && lastRead[r] < 0) lastRead[r] = at
+        }
+    }
+}

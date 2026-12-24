@@ -55,7 +55,7 @@ internal fun checkElement(instr: Instr, layout: Layout) {
         cmp(ecx, ptr(rax, instr.lengthOffset))
         val outside = asm.label()
         jcc(Cond.ae, outside)
-        body.outOfBounds(outside, instr.a, if (instr.immB) -1 else instr.b)
+        body.outOfBounds(outside, layout.raiseBounds, instr.faultA, if (instr.immB) -1 else instr.faultB)
     }
 }
 

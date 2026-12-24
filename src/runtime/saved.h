@@ -49,6 +49,8 @@ struct SavedBody {
   uint32_t pool;              // what shared code reads of this body: in Pool
   uint32_t pool_count;
   uint32_t singleton;         // the closure object of a body without captures (offset in Literals), or kNoIndex
+  uint32_t extra_slots;       // of the frame, past the body's own, which only this code uses
+  uint32_t refs, ref_count;   // those of them that hold references: in RefSlots
 };
 // Code of one body, or of several instantiations of one function.
 struct SavedBlock {
@@ -97,6 +99,7 @@ enum class SavedPart : uint32_t {
   FirstBody,         // u32 per function, or kNoIndex
   Blocks,            // SavedBlock
   Handlers,          // u32
+  RefSlots,          // u32
   Accessors,         // SavedAccessor
   SoleImplementors,  // u32 per class
   FunctionOffsets,   // u32, image::FunctionIndex; empty if the module was not read from an image
@@ -112,7 +115,7 @@ inline constexpr std::size_t kSavedPage = 4096;
 
 // 'KCOD'.
 inline constexpr uint32_t kCodeMagic = 0x4B434F44;
-inline constexpr uint32_t kCodeVersion = 15;
+inline constexpr uint32_t kCodeVersion = 16;
 
 // Identifies the build of the runtime whose data layout and helpers compiled code relies on.
 uint64_t runtime_abi();

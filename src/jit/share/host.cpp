@@ -254,6 +254,21 @@ void describe_wide(const Vm& vm, Writer& w, const FnBody& b) {
   for (uint32_t word : words) w.u32(word);
 }
 
+// What allocating registers needs: the registers that hold references, then those of them that are never null.
+void describe_references(Writer& w, const FnBody& b) {
+  std::vector<uint32_t> refs, non_null;
+  for (std::size_t r = 0; r < b.fn->regs.size(); ++r) {
+    const Type type = b.reg_types.empty() ? b.fn->regs[r].type : b.reg_types[r];
+    if (!type.is_ref()) continue;
+    refs.push_back(static_cast<uint32_t>(r));
+    if (!type.is_nullable()) non_null.push_back(static_cast<uint32_t>(r));
+  }
+  for (const std::vector<uint32_t>* list : {&refs, &non_null}) {
+    w.u32(static_cast<uint32_t>(list->size()));
+    for (const uint32_t r : *list) w.u32(r);
+  }
+}
+
 // What `c` has no other use for: the size of what `ref.elem` and `ref.view` point at.
 uint32_t third_operand(const Vm& vm, const FnBody& b, const Instr& in) {
   if (in.op == Op::RefView) return vm.types().struct_size(b.reg_types[in.dst].byref_elem());
@@ -393,6 +408,7 @@ bool JitImpl::describe_body(std::vector<uint8_t>& out, const FnBody& b) {
   w.u32(static_cast<uint32_t>(analysis.zero_regs.size()));
   for (const Reg r : analysis.zero_regs) w.u32(r);
   describe_wide(vm, w, b);
+  if (optimize) describe_references(w, b);
   w.u32(static_cast<uint32_t>(fn.blocks.size()));
   const std::vector<uint8_t> is_header = loop_headers(fn);
   const std::vector<int32_t> pred = sole_predecessors(fn, is_header);
@@ -499,6 +515,9 @@ std::expected<std::unordered_map<uint32_t, Replacement>, std::string> read_repla
     }
     const uint32_t handlers = r.u32();
     for (uint32_t k = 0; k < handlers && !r.failed; ++k) block.handlers.push_back(r.u32());
+    made.extra_slots = r.u32();
+    const uint32_t extra_refs = r.u32();
+    for (uint32_t k = 0; k < extra_refs && !r.failed; ++k) made.ref_slots.push_back(r.u32());
     // Shared code runs for several bodies: it reads what is of one of them from its pool.
     if (!made.slots.empty() && !block.refs.empty())
       return std::unexpected("shared replacement code with an address of its body");

@@ -1,0 +1,135 @@
+package jit.core
+
+import kit.collection.*
+import kit.core.*
+
+// A body in memory: what the description says, block by block, in a form that can be rewritten
+// before code is emitted for it (Ssa.kit).
+
+/// One instruction with what follows it. `site` is the number a frame records at it: 1 + its index
+/// in the body as the runtime has it, which stays with it when it moves; 0 for one that the runtime
+/// does not have. `reads` is what the runtime says it reads, for a body to allocate registers for.
+class Node(
+    var instr: Instr, var call: CallSite?, var table: SwitchTable?, var closure: ClosureSite?,
+    var reads: Array<Int>, val site: Int
+)
+
+/// `pred` is the only block that goes to this one, if its registers may be kept across the edge
+/// ([RegCache.enter]), else -1.
+class Block(var nodes: ArrayList<Node>, var isHeader: Boolean, var pred: Int)
+
+/// The blocks of the body at the cursor, reading all of them.
+fun readBlocks(input: Input, count: Int, optimize: Boolean): ArrayList<Block> {
+    val blocks = ArrayList<Block>()
+    var site = 1
+    for (b in 0..<count) {
+        val isHeader = input.int() != 0
+        val pred = input.int()
+        val nodes = ArrayList<Node>()
+        val size = input.int()
+        for (i in 0..<size) {
+            val instr = input.instr()
+            val call = if (isCall(instr.op)) input.call(isTryCall(instr.op)) else null
+            val table = if (instr.op == Op.Switch) input.switch() else null
+            val closure = if (instr.op == Op.ClosureNew) input.closure() else null
+            val reads = if (optimize) input.reads() else Array<Int>(0)
+            nodes.add(Node(instr, call, table, closure, reads, site))
+            site++
+        }
+        blocks.add(Block(nodes, isHeader, pred))
+    }
+    return blocks
+}
+
+/// Adds to `out` the blocks `block` goes on to. A `.try` call's are left out: no body with one is
+/// rewritten or has registers allocated.
+fun successorsOf(block: Block, out: ArrayList<Int>) {
+    out.clear()
+    val last = block.nodes[block.nodes.size() - 1]
+    val instr = last.instr
+    if (instr.op == Op.Jmp) out.add(instr.b)
+    if (instr.op == Op.Br) {
+        out.add(instr.b)
+        out.add(instr.c)
+    }
+    val table = last.table
+    if (table != null) {
+        out.add(table.fallback)
+        for (target in table.targets) out.add(target)
+    }
+}
+
+/// Which of `a`, `b` and `c` name registers that the instruction reads: bits 1, 2 and 4. [Ssa]
+/// checks it against what the runtime says and leaves a body alone where they disagree, so a
+/// mistake here only costs the optimization. `cast` and `ref.view` are left out on purpose: the
+/// message of their fault reads their operands from the slots.
+fun registerFields(instr: Instr): Int {
+    val a = if (instr.a == kNoReg) 0 else 1
+    val b = if (instr.immB || instr.b == kNoReg) 0 else 2
+    return when (instr.family) {
+        Family.None -> when (instr.op) {
+            Op.Mov, Op.Not, Op.NonNull, Op.ArrayLen, Op.StringLen, Op.FieldArrayLen, Op.IsType,
+                Op.ArrayFreeze, Op.NewInline, Op.Ret, Op.RetErr, Op.Br, Op.Switch, Op.Throw, Op.ClosureCap -> a
+            Op.EqF64Same -> a or b
+            else -> if (isConversion(instr.op)) a else 0
+        }
+        Family.FieldLoad, Family.Neg, Family.Convert, Family.Print, Family.Hash, Family.ArrayNew,
+            Family.GlobalStore -> a
+        Family.ArrayLoad -> a or b
+        Family.FieldStore -> a or 4
+        Family.ArrayStore -> a or b or 4
+        Family.GlobalLoad -> 0
+        Family.RefLoad, Family.RefStore -> 0
+        else -> a or b
+    }
+}
+
+private fun isConversion(op: Op): Boolean = when (op) {
+    Op.I32ToI64, Op.I64ToI32, Op.I32ToF64, Op.I64ToF64, Op.F64ToI32, Op.F64ToI64, Op.I32ToI8, Op.I32ToU8,
+        Op.I32ToI16, Op.I32ToU16, Op.I32ToChar, Op.I32ToU32, Op.U32ToI32, Op.I64ToU64, Op.U64ToI64,
+        Op.U32ToI64, Op.U32ToU64, Op.U64ToU32, Op.U32ToF64, Op.U64ToF64, Op.F64ToU32, Op.F64ToU64,
+        Op.PtrFrom -> true
+    else -> false
+}
+
+/// Replaces every register the node reads with what `of` says of it.
+fun renameReads(node: Node, of: (Int) -> Int) {
+    val instr = node.instr
+    val fields = registerFields(instr)
+    if (fields != 0) {
+        node.instr = instr.withRegisters(
+            instr.dst, if (fields and 1 != 0) of(instr.a) else instr.a,
+            if (fields and 2 != 0) of(instr.b) else instr.b, if (fields and 4 != 0) of(instr.c) else instr.c
+        )
+    }
+    val call = node.call
+    if (call != null) {
+        val args = Array<Int>(call.args.size)
+        for (i in args.indices) args[i] = of(call.args[i])
+        node.call = CallSite(
+            call.selector, call.target, call.extra, args, call.okBlock, call.errBlock, call.errReg
+        )
+    }
+    val closure = node.closure
+    if (closure != null) {
+        val captures = Array<Capture>(closure.captures.size) {
+            val capture = closure.captures[it]
+            Capture(of(capture.register), capture.offset, capture.isReference)
+        }
+        node.closure = ClosureSite(closure.kind, closure.size, closure.slots, captures)
+    }
+}
+
+/// The registers the node reads, as [renameReads] sees them.
+fun readRegisters(node: Node, out: ArrayList<Int>) {
+    out.clear()
+    val instr = node.instr
+    val fields = registerFields(instr)
+    if (fields and 1 != 0) out.add(instr.a)
+    if (fields and 2 != 0) out.add(instr.b)
+    if (fields and 4 != 0) out.add(instr.c)
+    val call = node.call
+    if (call != null) for (arg in call.args) out.add(arg)
+    val closure = node.closure
+    if (closure != null) for (capture in closure.captures) out.add(capture.register)
+}

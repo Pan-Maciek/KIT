@@ -11,7 +11,9 @@ class PoolSlot(val kind: ValueKind, val a: Int, val b: Int)
 /// of its exception handlers starts.
 class CompiledBody(
     val id: Int, val code: Array<UByte>, val refs: Array<TableRef>, val pool: ArrayList<PoolSlot>,
-    val handlers: Array<Int>
+    val handlers: Array<Int>,
+    /// How many slots the frame has past the runtime's, and which of those hold references.
+    val extraSlots: Int, val references: ArrayList<Int>
 )
 
 /// The byte string `read_replacements` takes (src/jit/share/host.cpp).
@@ -37,6 +39,9 @@ fun encodeReplacements(bodies: ArrayList<CompiledBody>): Array<UByte> {
         }
         putInt(out, body.handlers.size)
         for (offset in body.handlers) putInt(out, offset)
+        putInt(out, body.extraSlots)
+        putInt(out, body.references.size())
+        for (slot in body.references) putInt(out, slot)
     }
     return Array<UByte>(out.size()) { out[it] }
 }
