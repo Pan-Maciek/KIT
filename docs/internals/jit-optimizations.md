@@ -60,8 +60,12 @@ made from a view of the body (`src/jit/inliner.cpp`, `src/jit/ssa.cpp`).
 `KIT_LOG=jit` shows, per compile, the loops kept in registers and the counts of reused expressions and
 loads, hoisted instructions and elided checks. `KIT_JIT_DUMP=<fn|*>` prints the machine code.
 
-Benchmarks (`tests/benchmarks/`; build with `build/kit build --image-only FILE -o OUT.kimg` and run
-`build/release/kitrt --image OUT.kimg -- N`). Checksums are the correctness check:
+[`tools/bench.py`](../../tools/bench.py) times the benchmarks as built executables, on a release build
+(`make release`): tier 0 alone, `KIT_AOT_OPT=1`, and with the C++ JIT's tiers. It fails if the modes do not
+print the same. `tools/bench.py licm ssa` runs those two.
+
+To run one by hand, `build/kit build --image-only FILE -o OUT.kimg` and `build/release/kitrt --image OUT.kimg -- N`.
+Checksums of `tests/benchmarks/`, and what to look for:
 
 - `ssa.kit`, N = 20000000: checksum `1263141715`.
 - `licm.kit`, N = 50000000: checksum `1415964608`; expects an OSR entry into optimized code.
