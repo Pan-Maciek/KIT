@@ -4,105 +4,24 @@ import kit.collection.*
 
 import kit.core.*
 
-fun collectAssigned(s: Stmt, out: HashSet<String>) {
-    when (s) {
-        is ExprStmt -> collectAssigned(s.expr, out)
-        is VarDeclStmt -> collectAssigned(s.init, out)
-        is DestructureStmt -> collectAssigned(s.init, out)
-        is AssignStmt -> {
-            val t = s.target
+// The names of the variables that `s` assigns anywhere inside it.
+fun collectAssignedStmt(s: Stmt, out: HashSet<String>) {
+    if (s is AssignStmt) {
+        val t = s.target
+        if (t is NameExpr) {
             // (A compound assignment cannot make a variable null.)
-            if (t is NameExpr) { if (s.op == null) out.add(t.name.text()) }
-            else collectAssigned(t, out)
+            if (s.op == null) out.add(t.name.text())
             collectAssigned(s.value, out)
-        }
-        is WhileStmt -> {
-            collectAssigned(s.cond, out)
-            collectAssigned(s.body, out)
-        }
-        is ForStmt -> {
-            collectAssigned(s.iterable, out)
-            collectAssigned(s.body, out)
+            return
         }
     }
+    forEachChild(s) { collectAssigned(it, out) }
 }
 
-fun collectAssigned(e: Expr?, out: HashSet<String>) {
-    if (e == null) return
-    when (e) {
-        is UnaryExpr -> collectAssigned(e.operand, out)
-        is ChainExpr -> for (x in e.operands) collectAssigned(x, out)
-        is BinaryExpr -> {
-            collectAssigned(e.lhs, out)
-            collectAssigned(e.rhs, out)
-        }
-        is IncDecExpr -> {
-            val t = e.target
-            if (!(t is NameExpr)) collectAssigned(t, out)
-        }
-        is CallExpr -> for (a in e.args) collectAssigned(a, out)
-        is MemberCallExpr -> {
-            collectAssigned(e.receiver, out)
-            for (a in e.args) collectAssigned(a, out)
-        }
-        is MemberExpr -> collectAssigned(e.receiver, out)
-        is TupleExpr -> for (x in e.elems) collectAssigned(x, out)
-        is ObjectLitExpr -> {
-            for (f in e.fields) collectAssigned(f.value, out)
-        }
-        is IndexExpr -> {
-            collectAssigned(e.target, out)
-            for (x in e.args) collectAssigned(x, out)
-        }
-        is NotNullExpr -> collectAssigned(e.operand, out)
-        is ElvisExpr -> {
-            collectAssigned(e.lhs, out)
-            collectAssigned(e.rhs, out)
-        }
-        is IsExpr -> collectAssigned(e.operand, out)
-        is CastExpr -> collectAssigned(e.operand, out)
-        is RangeExpr -> {
-            collectAssigned(e.start, out)
-            collectAssigned(e.end, out)
-            collectAssigned(e.step, out)
-        }
-        is IfExpr -> {
-            collectAssigned(e.cond, out)
-            collectAssigned(e.thenBranch, out)
-            collectAssigned(e.elseBranch, out)
-        }
-        is WhenExpr -> {
-            collectAssigned(e.subject, out)
-            val sv = e.subjectVar
-            if (sv != null) collectAssigned(sv, out)
-            for (br in e.branches) {
-                for (c in br.conds) collectAssigned(c.expr, out)
-                collectAssigned(br.body, out)
-            }
-        }
-        is BlockExpr -> for (s in e.stmts) collectAssigned(s, out)
-        is LambdaExpr -> collectAssigned(e.body, out)
-        is InvokeExpr -> {
-            collectAssigned(e.target, out)
-            for (a in e.args) collectAssigned(a, out)
-        }
-        is ReturnExpr -> collectAssigned(e.value, out)
-        is ThrowExpr -> collectAssigned(e.value, out)
-        is TryBlockExpr -> {
-            collectAssigned(e.body, out)
-            for (clause in e.catches) collectAssigned(clause.body, out)
-        }
-        is TryExpr -> {
-            collectAssigned(e.operand, out)
-            collectAssigned(e.handler, out)
-        }
-        is TemplateExpr -> for (p in e.parts) collectAssigned(p, out)
-        // Leaves: nothing inside to assign. (No catch-all: a new Expr kind must be listed.) The calls the
-        // checker annotates (`desugared`, `opCall`, `getCall`, ...) only repeat operands walked above.
-        is IntLitExpr, is DoubleLitExpr, is BoolLitExpr, is StringLitExpr, is CharLitExpr, is NullLitExpr -> {}
-        is NameExpr, is ThisExpr, is TempExpr, is TypeRefExpr -> {}
-        is BreakExpr, is ContinueExpr -> {}
-    }
+fun collectAssigned(e: Expr, out: HashSet<String>) {
+    // Neither can `x++`.
+    if (e is IncDecExpr && e.target is NameExpr) return
+    forEachChild(e, { x -> collectAssigned(x, out) }, { s -> collectAssignedStmt(s, out) })
 }
 
 class LoopInfo {

@@ -27,6 +27,8 @@ and [parser](../compiler/syntax/Parser.kit). The parser is split by construct:
 [types](../compiler/syntax/ParserType.kit), with the rest in `compiler/syntax/Parser*.kit`.
 Operator spellings, precedence levels and overload names live on `UnaryOp`/`BinaryOp` in
 [Ast.kit](../compiler/syntax/Ast.kit); the parser and formatter share them.
+A new expression or statement kind lists its children in [AstWalk.kit](../compiler/syntax/AstWalk.kit)
+(the typed tree's in [TypedWalk.kit](../compiler/typed/TypedWalk.kit)).
 Diagnostics use [Diag.kit](../compiler/Diag.kit).
 Check [language semantics](language/reference.md) and add successful and rejected
 examples under [tests/compiler](../tests/compiler/). `build/kit_tests front_`

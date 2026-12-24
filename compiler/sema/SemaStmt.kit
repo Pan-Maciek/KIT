@@ -110,7 +110,7 @@ class StmtChecker(val body: BodyChecker) {
 
     private fun loopEntryFacts(loop: Stmt): Facts {
         val assigned = HashSet<String>()
-        collectAssigned(loop, assigned)
+        collectAssignedStmt(loop, assigned)
         return scopes.fnState().facts.without(assigned)
     }
 

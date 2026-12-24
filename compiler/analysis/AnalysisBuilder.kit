@@ -705,15 +705,6 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
                 expressions(e.args, owner)
             }
             is BlockExpr -> block(e, owner)
-            is ReturnExpr -> expr(e.value, owner)
-            is ThrowExpr -> expr(e.value, owner)
-            is TemplateExpr -> expressions(e.parts, owner)
-            is UnaryExpr -> expr(e.operand, owner)
-            is BinaryExpr -> {
-                expr(e.lhs, owner)
-                expr(e.rhs, owner)
-            }
-            is ChainExpr -> expressions(e.operands, owner)
             is IncDecExpr -> walk(e.target, owner, true)
             is LambdaExpr -> {
                 for (i in 0..<e.params.size()) {
@@ -726,34 +717,14 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
                 }
                 expr(e.body, owner)
             }
-            is TupleExpr -> expressions(e.elems, owner)
-            is IndexExpr -> {
-                expr(e.target, owner)
-                expressions(e.args, owner)
-            }
             is NotNullExpr -> {
                 if (!stdlib && nonNull(e.operand)) redundantAssertion(e.loc)
                 expr(e.operand, owner)
             }
-            is ElvisExpr -> {
-                expr(e.lhs, owner)
-                expr(e.rhs, owner)
-            }
-            is RangeExpr -> {
-                expr(e.start, owner)
-                expr(e.end, owner)
-                expr(e.step, owner)
-            }
-            is IsExpr -> expr(e.operand, owner)
             is CastExpr -> {
                 val t = checkedType(e.operand)
                 if (!stdlib && !e.safe && t != null && !t.isError() && t === col.castOf(e)) redundantCast(e)
                 expr(e.operand, owner)
-            }
-            is IfExpr -> {
-                expr(e.cond, owner)
-                expr(e.thenBranch, owner)
-                expr(e.elseBranch, owner)
             }
             is WhenExpr -> {
                 val v = e.subjectVar
@@ -784,7 +755,8 @@ internal class AnalysisBuilder(private val checker: Checker, private val col: An
                     expr(c.body, owner)
                 }
             }
-            else -> {}
+            // Everything else only has to visit what is inside it. (A block, the one node with statements, is above.)
+            else -> forEachChild(e, { x -> expr(x, owner) }, {})
         }
     }
     private fun branches(e: WhenExpr, owner: String) {

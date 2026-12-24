@@ -41,6 +41,7 @@ Per-construct entry points are in [change recipes](changes.md).
 | `compiler/collections/` | compiler-local insertion-ordered collections (`IndexMap`, `IndexTable`, `MultiMap`) |
 | `compiler/syntax/Lexer.kit` | tokens with source positions, UTF-8 string escapes, and a "newline before" flag |
 | `compiler/syntax/Ast.kit` | AST: `Expr`, `Stmt`, `FunDecl`, `ClassDecl`, `File` |
+| `compiler/syntax/AstWalk.kit` | `forEachChild` over syntax nodes, for passes that only care about some kinds |
 | `compiler/syntax/Parser.kit` | parser entry point (`parse`) and shared parser state |
 | `compiler/syntax/ParserDecl.kit`, `ParserClass.kit`, `ParserModifiers.kit` | declarations, class, trait, object and struct bodies, and modifiers |
 | `compiler/syntax/ParserStmt.kit` | statements |
