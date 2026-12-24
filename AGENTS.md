@@ -10,9 +10,10 @@ when moving responsibility. Keep the rules here; CLAUDE.md imports this file.
 
 ## Working in this tree
 
-- Source syntax lives in `compiler/syntax/`; `kit` compiles `.kit` files and inspects `.kimg` images (`tools/kitc-gen.sh` and `bootstrap/kit.kimg` manage the binary bootstrap seed).
-- The compiler is a project: `compiler/kit.toml` compiles every `.kit` file under `compiler/`,
-  including `compiler/project/`, so new files need no registration. Never hand-edit `bootstrap/kit.kimg`.
+- Source syntax lives in `compiler/frontend/syntax/`; `kit` compiles `.kit` files and inspects `.kimg` images (`tools/kitc-gen.sh` and `bootstrap/kit.kimg` manage the binary bootstrap seed).
+- The compiler is several projects ([compiler/README.md](compiler/README.md)): `compiler/kit.toml` is the CLI
+  and depends on the others. New files need no registration; a declaration used from another project cannot be
+  `internal`. Never hand-edit `bootstrap/kit.kimg`.
 - Enable the tracked docs/manifest pre-commit hook once per clone with `make hooks`
   (`git config core.hooksPath .githooks`). It runs [tools/check_docs.py](tools/check_docs.py) in
   ~0.15 s on every git commit, regardless of which harness makes the commit.
@@ -168,7 +169,7 @@ agents and editors; query/refactor commands accept `--path P` (project, `.kit` f
   `.kimg` check). There is no interpreter: all code runs compiled, and the VM tests compare
   behaviour with the records in `tests/expected/vm` (`KIT_UPDATE_OUTCOMES=1 build/kit_tests`
   rewrites them; review the diff).
-  `compiler/project/` holds the project loader: `kit.toml` manifests, dependency resolution, source
+  `compiler/tooling/project/` holds the project loader: `kit.toml` manifests, dependency resolution, source
   discovery and `.klib` bundles (tests in `tests/project/`). When adding a language feature used by
   `compiler/`, promote a new bootstrap seed first (`make kitc-next && make kitc-promote`) before
   using the new syntax there.

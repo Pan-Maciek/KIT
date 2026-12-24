@@ -1,0 +1,107 @@
+// Source queries and diagnostics share one mapping from checked declarations
+// to the linked image. Use the snapshot's sources, including unsaved edits.
+import kit.collection.*
+import kit.core.*
+import kit.project.*
+
+fun effectTarget(program: Program, d: DefSite): FunSym? {
+    if (d.kind == AnalysisSymKind.Property) {
+        for (c in program.classes) {
+            if (c.isInstance() || c.fileId != d.fileId) continue
+            for (p in c.props) if (p.loc == d.nameSpan) return p.getter
+        }
+        return null
+    }
+    for (fn in program.funs) {
+        if (!fn.isInstance && fn.fileId == d.fileId && fn.decl?.loc == d.nameSpan) return fn
+    }
+    return null
+}
+
+// LSP snapshots keep just the index and summaries, releasing the linked image
+// and explanation graph after the first query.
+class EffectSummaries(
+    private val functions: FunctionIndex, val bits: Array<Effect>, val stores: BitSet
+) {
+    fun indexOf(fn: FunSym): Int {
+        // Match the verifier's overload keys, including generic parameters and receivers.
+        val params = irFunctionTarget(fn).sig.parts
+        val sig = irSignatureSuffix(params, irFunctionTarget(fn).sig.context)
+        return functions.resolve(loweredBodyName(fn) + sig)
+    }
+}
+
+class WorkspaceEffects(index: ImageIndex, val effects: EffectAnalysis) {
+    val summaries = EffectSummaries(index.functions, effects.bits, effects.stores)
+    fun indexOf(fn: FunSym): Int = summaries.indexOf(fn)
+}
+
+fun workspaceEffects(program: Program): CompileError!WorkspaceEffects {
+    val parts = ArrayList<ImgImage>()
+    if (program.externalModule != null) {
+        if (program.stdDiverged) {
+            return CompileError(
+                "effects unavailable while std/ differs from bundled std.kimg (rebuild kit)", null
+            )
+        }
+        parts.add(bundledStdImage() ?: return CompileError("missing bundled std.kimg", null))
+    }
+    val part = try readImage(encodeImagePart(lowerProgram(program))) catch {
+        else -> return CompileError(ex.message, null)
+    }
+    parts.add(part)
+    val index = try linkImages(parts) catch { else -> return CompileError(ex.message, null) }
+    val vc = verifyLinkedImageContext(index)
+    if (!vc.errors.isEmpty()) return CompileError(vc.errors[0], null)
+    return WorkspaceEffects(vc.index, analyzeEffects(vc.index))
+}
+
+class EffectCache(private val program: Program, private val diags: Diagnostics) {
+    private var attempted = false
+    private var cached: EffectSummaries? = null
+
+    private fun summaries(): EffectSummaries? {
+        if (!attempted && !diags.hasErrors()) {
+            attempted = true
+            val result = try? workspaceEffects(program)
+            cached = result?.summaries
+        }
+        return cached
+    }
+
+    fun hover(d: DefSite): String? {
+        val fn = effectTarget(program, d) ?: return null
+        if (fn.isAbstract) return null
+        val analysis = summaries() ?: return null
+        val idx = analysis.indexOf(fn)
+        return if (idx < 0) null else renderEffects(analysis.bits[idx])
+    }
+
+    // Keep broken workspaces usable, and avoid lowering unless a user-defined
+    // computed val actually needs the lint. One analysis serves all getters.
+    fun warnWritingGetters() {
+        if (diags.hasErrors()) return
+        val candidates = ArrayList<PropSym>()
+        for (c in program.classes) {
+            if (c.isInstance() || !semanticIsUserFile(program, c.fileId)) continue
+            for (p in c.props) {
+                if (p.isVal && p.getter != null && p.decl?.getter?.body != null) candidates.add(p)
+            }
+        }
+        if (candidates.isEmpty()) return
+        val analysis = summaries() ?: return
+        for (p in candidates) {
+            val idx = analysis.indexOf(p.getter!!)
+            if (idx >= 0 && idx in analysis.stores) {
+                diags.warning(p.loc, "getter for '${p.name}' may write to memory", "getter-writes")
+            }
+        }
+    }
+}
+
+// Whether `fileId` is one of the user's sources: neither std nor the bundled assertion library.
+fun semanticIsUserFile(program: Program, fileId: Int): Boolean {
+    if (fileId < program.numStdlibFiles || fileId >= program.files.size()) return false
+    val module = program.moduleOf(fileId)
+    return module !in 0..<program.modules.size() || program.modules[module].name != testModule
+}

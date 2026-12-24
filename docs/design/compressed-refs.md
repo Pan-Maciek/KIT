@@ -79,7 +79,7 @@ Each stage builds and passes on its own.
    keep their 8-byte-aligned offsets and use the low 4 bytes, so kitc's layout, the image format
    and the bootstrap seed do not change.
 3. **Pack structs.** Ref fields take 4 bytes with 4-byte alignment. This touches
-   `compiler/sema/SemaStructLayout.kit`, the verifier, explicit-layout rules, 4-byte granularity in
+   `compiler/frontend/sema/SemaStructLayout.kit`, the verifier, explicit-layout rules, 4-byte granularity in
    the `RefMap`, and needs a new seed.
 
 ## Open questions

@@ -1,0 +1,419 @@
+// From type syntax to types: built-in and declared names, aliases, and the
+// type arguments a type test takes from its subject.
+
+import kit.collection.*
+import kit.core.*
+
+private fun templateOf(c: ClassSym): ClassSym = c.genericDef ?: c
+
+// Infer the arguments of a type test from the subject's shared supertypes.
+// A repeated parameter must denote exactly the same interned type.
+private class TestTypeMatcher(val tc: TypeContext, val binds: HashMap<TypeParamSym, SemType>) : TypeMatcher {
+    private fun bind(tp: TypeParamSym, value: SemType): Boolean {
+        val prev = binds[tp]
+        if (prev != null) return prev === value
+        binds[tp] = value
+        return true
+    }
+
+    override fun match(pattern: SemType, actual: SemType): Boolean {
+        if (pattern is ParamType) {
+            if (pattern.nullable && !actual.nullable) return false
+            return bind(pattern.tp, if (pattern.nullable) tc.nonNull(actual) else actual)
+        }
+        if (pattern.nullable != actual.nullable) return false
+        if (pattern is ClassType && actual is ClassType) {
+            if (isLoneErrorParam(pattern)) return bind(pattern.errorParams[0], actual)
+            if (pattern.errors != null || actual.errors != null) return pattern === actual
+        }
+        return matchShape(pattern, actual, false)
+    }
+
+    override fun sameDefinition(pattern: ClassSym, actual: ClassSym): Boolean =
+        templateOf(pattern) === templateOf(actual)
+
+    override fun matchErrors(pattern: SemType?, actual: SemType?, adapt: Boolean): Boolean {
+        if (pattern == null || actual == null) return pattern == null && actual == null
+        return match(pattern, actual)
+    }
+}
+
+class TypeResolution(val checker: Checker) {
+    private val notes: Notes get() = checker.prog.notes
+
+    private val prog: Program = checker.prog
+    private val tc: TypeContext = checker.prog.types
+    // The target of the type test being resolved, and its subject (see resolveTestType).
+    private var testNode: TypeNode? = null
+    private var testSubject: SemType? = null
+
+    private fun rejectTypeArgs(tn: TypeNode, what: String): Boolean {
+        if (tn.args.isEmpty()) return false
+        checker.error(tn.loc, "$what '${tn.name}' does not take type arguments")
+        return true
+    }
+
+    // Explicit type arguments `nodes` of generic declaration `tps`: checks the
+    // count, resolves each, and returns them, or null after reporting an error.
+    internal fun resolveExplicitTypeArgs(
+        tps: ArrayList<TypeParam>, nodes: ArrayList<TypeNode>, kind: String, name: String, loc: SourceLoc
+    ): ArrayList<SemType>? {
+        if (nodes.size() > tps.size() || nodes.size() < requiredTypeArgs(tps)) {
+            checker.error(loc, typeArgCountError(kind, name, tps.size(), nodes.size()))
+            return null
+        }
+        val out = ArrayList<SemType>()
+        if (!resolveTypeArgs(tps, nodes, out)) return null
+        return out
+    }
+
+    // A written element type of a `ScopedArray`.
+    fun resolveElementType(tn: TypeNode): SemType {
+        val t = resolveAnyType(tn)
+        return if (t.isError() || scopedElement(t, tn.loc)) t else tc.errorT
+    }
+
+    // What a `ScopedArray` may hold: the collector does not scan an arena.
+    fun scopedElement(elem: SemType, loc: SourceLoc): Boolean {
+        if (elem.isRegionRef() || (elem.isPrimitiveKind() && !elem.nullable)) return true
+        checker.error(loc, "a 'ScopedArray' cannot hold ${elem.name()}: only numbers, 'Boolean', 'Char', " +
+            "scoped classes and other 'ScopedArray's")
+        return false
+    }
+
+    // The type of a parameter or a local, which a scoped struct may be.
+    fun resolveValueType(tn: TypeNode): SemType {
+        val t = resolveAnyType(tn)
+        if (t.isScoped() && (!t.nullable || t.isRegionRef())) return t
+        return rejectScoped(t, tn.loc)
+    }
+
+    // The type of a `scoped class` field, which may also be a link to a scoped class object.
+    fun resolveLinkType(tn: TypeNode): SemType {
+        val t = resolveAnyType(tn)
+        return if (t.isRegionRef()) t else rejectScoped(t, tn.loc)
+    }
+
+    // Every other written type: a field, result, global, type argument, element and so on.
+    fun resolveType(tn: TypeNode): SemType = rejectScoped(resolveAnyType(tn), tn.loc)
+
+    private fun rejectScoped(t: SemType, loc: SourceLoc): SemType {
+        if (!t.isScoped()) return t
+        checker.error(loc, "'${t.name()}' is scoped: it can only be the type of a parameter or a local")
+        return tc.errorT
+    }
+
+    private fun resolveAnyType(tn: TypeNode): SemType {
+        if (tn.name == "<error>") return tc.errorT
+        val t = resolveBaseType(tn)
+        if (t.isError()) return t
+        if (!tn.nullable) return t
+        if (t.isUnit() || t.isNothing()) {
+            checker.error(tn.loc, "type '${t.name()}?' is not supported")
+            return tc.errorT
+        }
+        return tc.nullable(t)
+    }
+
+    // The error type a return type or an `error set` names: one error, a set of
+    // them, or `Error`.
+    fun resolveErrorType(tn: TypeNode): SemType {
+        if (tn.isErrorSet) return errorSet(tn)
+        val t = resolveType(tn)
+        if (t.isError() || (isErrorType(t) && !t.nullable)) return t
+        checker.error(tn.loc, "'${t.name()}' is not an error type")
+        return tc.errorT
+    }
+
+    private fun errorSet(tn: TypeNode): SemType {
+        val members = ArrayList<ClassSym>()
+        val params = ArrayList<TypeParamSym>()
+        var erased = false  // one of them is a set in place of an error parameter
+        var bad = false
+        for (m in tn.args) {
+            val t = resolveErrorType(m)
+            if (t !is ClassType) {
+                bad = true
+                continue
+            }
+            members.addAll(errorMembers(t))
+            params.addAll(t.errorParams)
+            if (t.errors != null) erased = true
+        }
+        if (bad) return tc.errorT
+        if (erased) return tc.erasedUnion(prog.errorClass!!, members, params)
+        return tc.errorUnion(prog.errorClass!!, members, params)
+    }
+
+    // The target `tn` of a type test (`is`, `!is`, `as`, `as?`, a `when` `is`
+    // branch) on a subject of static type `subject` (null: a `when` without a
+    // subject). A generic class written without type arguments takes them from
+    // the subject; anywhere else this is resolveType.
+    fun resolveTestType(tn: TypeNode, subject: SemType?): SemType {
+        val savedNode = testNode
+        val savedSubject = testSubject
+        testNode = tn
+        testSubject = subject
+        val t = resolveType(tn)
+        testNode = savedNode
+        testSubject = savedSubject
+        return t
+    }
+
+    // The type arguments of generic class `gtpl` for a type test on a subject
+    // of type `subject`, as Kotlin infers them: `x is Fail` with x: Outcome<T>
+    // means Fail<T>. They come from the subject's supertypes matched against
+    // the supertypes of the definition (`class Ok<T> : Outcome<T>`, whose
+    // arguments are written in its own parameters). The type arguments must
+    // all be determined: a parameter the subject does not fix, or one it fixes
+    // two ways, is an error, and so is a class with no relation to the subject.
+    // Returns null after reporting the error.
+    private fun inferTestArgs(tn: TypeNode, gtpl: ClassDecl, subject: SemType?): ArrayList<SemType>? {
+        val name = gtpl.name
+        val hint = "write them out, e.g. '$name<...>'"
+        if (subject == null) {
+            checker.error(tn.loc,
+                "cannot infer the type arguments of '$name': there is no subject to take them from; $hint")
+            return null
+        }
+        if (subject.isError()) return null
+        val s = tc.nonNull(subject)
+        if (s !is ClassType) {
+            checker.error(tn.loc, "cannot infer the type arguments of '$name' from '${subject.name()}'; $hint")
+            return null
+        }
+        val def = notes.klass(gtpl).sym!!
+        val binds = HashMap<TypeParamSym, SemType>()
+        if (!sharesSupertype(def, s.cls)) {
+            checker.error(tn.loc, "'$name' is not related to '${subject.name()}', so its type arguments cannot be " +
+                "inferred from it; $hint")
+            return null
+        }
+        if (!bindFromSupertypes(def, s.cls, binds)) {
+            checker.error(tn.loc, "the type arguments of '$name' do not fit '${subject.name()}'; $hint")
+            return null
+        }
+        val out = ArrayList<SemType>()
+        for (tp in def.typeParams) {
+            val b = binds[tp]
+            if (b == null) {
+                checker.error(tn.loc,
+                    "cannot infer type argument '${tp.name}' of '$name' from '${subject.name()}'; $hint")
+                return null
+            }
+            out.add(b)
+        }
+        return out
+    }
+
+    // The name of an error parameter of the class of `target` whose argument
+    // neither is `Error` nor follows from the type `subject` of the value tested:
+    // error arguments are erased, so no test can tell it. Null if there is none.
+    fun undeterminedErrorArg(subject: SemType, target: SemType): String? {
+        val t = tc.nonNull(target)
+        val c = if (t is ClassType) t.cls else if (t is StructType) t.cls else return null
+        val def = c.genericDef ?: return null
+        var any = false
+        for (tp in def.typeParams) if (tp.isError) any = true
+        if (!any) return null
+        val binds = HashMap<TypeParamSym, SemType>()
+        val s = tc.nonNull(subject)
+        if (s is ClassType) bindFromSupertypes(def, s.cls, binds)
+        else if (s is StructType) bindFromSupertypes(def, s.cls, binds)
+        for (i in 0..<def.typeParams.size()) {
+            val tp = def.typeParams[i]
+            val a = c.typeArgs[i]
+            if (tp.isError && a !== prog.errorClass!!.type && !(binds[tp] === a)) return tp.name
+        }
+        return null
+    }
+
+    // Whether the generic definition `a` and class `b` have a supertype in common
+    // (other than Any).
+    private fun sharesSupertype(a: ClassSym, b: ClassSym): Boolean {
+        for (g in checker.members.selfAndTraits(a)) {
+            if (g === prog.anyClass) continue
+            for (sc in checker.members.selfAndTraits(b)) {
+                if (templateOf(g) === templateOf(sc)) return true
+            }
+        }
+        return false
+    }
+
+    // Matches the supertypes of `pat` (a generic definition, whose supertype
+    // arguments are written in its own parameters) against those of class `act`,
+    // binding the parameters in `binds`. False if a shared supertype does not fit.
+    fun bindFromSupertypes(pat: ClassSym, act: ClassSym, binds: HashMap<TypeParamSym, SemType>): Boolean {
+        val matcher = TestTypeMatcher(tc, binds)
+        var fits = true
+        for (g in checker.members.selfAndTraits(pat)) {
+            if (g === prog.anyClass) continue
+            for (sc in checker.members.selfAndTraits(act)) {
+                if (templateOf(g) !== templateOf(sc)) continue
+                // Keep collecting bindings after a mismatch. Erased error arguments
+                // can still be determined by a different argument of this supertype.
+                for (i in 0..<g.typeArgs.size()) {
+                    if (!matcher.match(g.typeArgs[i], sc.typeArgs[i])) fits = false
+                }
+            }
+        }
+        return fits
+    }
+
+    // The type arguments `nodes` written for `tps`, filled up to all of them
+    // with the empty error set; `nodes` are at least the required ones.
+    fun resolveTypeArgs(tps: ArrayList<TypeParam>, nodes: ArrayList<TypeNode>, out: ArrayList<SemType>): Boolean {
+        for (i in 0..<nodes.size()) {
+            val a = nodes[i]
+            val at = resolveType(a)
+            if (!checker.instantiation.checkTypeArgValid(at, a.loc)) return false
+            if (!checker.instantiation.checkErrorArg(tps[i], at, a.loc)) return false
+            out.add(checker.instantiation.typeArg(tps[i], at))
+        }
+        for (i in nodes.size()..<tps.size()) out.add(checker.instantiation.emptyErrorArg())
+        return true
+    }
+
+    // The type an alias stands for, resolved on first use and outside the
+    // type parameters of that use.
+    internal fun aliasType(a: AliasSym, useLoc: SourceLoc): SemType {
+        val done = a.type
+        if (done != null) return done
+        if (a.state == CheckState.InProgress) {
+            val kind = if (a.decl.target.isErrorSet) "error set" else "type alias"
+            checker.diags.error(useLoc, "$kind '${a.decl.name}' refers to itself")
+            a.type = tc.errorT
+            return tc.errorT
+        }
+        a.state = CheckState.InProgress
+        val isSet = a.decl.target.isErrorSet
+        val state = checker.context.enter(HashMap<Symbol, SemType>(), false)
+        val t = resolveType(a.decl.target)
+        checker.context.leave(state)
+        a.state = CheckState.Done
+        // A cycle found on the way has already set it.
+        val cycle = a.type
+        if (cycle != null) return cycle
+        a.type = t
+        if (isSet && t is ClassType && t.errors != null && t.setName.isEmpty()) t.setName = a.decl.name
+        return t
+    }
+
+    private fun resolveBaseType(tn: TypeNode): SemType {
+        if (tn.isErrorSet) return errorSet(tn)
+        if (tn.isFunc) {
+            val ps = ArrayList<SemType>()
+            var bad = false
+            for (pn in tn.args) {
+                val pt = resolveType(pn)
+                if (pt.isError()) {
+                    bad = true
+                } else if (pt.isUnit() || pt.isNothing()) {
+                    checker.error(pn.loc, "function parameter type cannot be ${pt.name()}")
+                    bad = true
+                } else {
+                    ps.add(pt)
+                }
+            }
+            val rn = tn.retType!!
+            val rt = resolveType(rn)
+            var errors: SemType? = null
+            val en = rn.errors
+            if (rn.inferredErrors) {
+                checker.error(tn.loc, "a function type needs a declared error set ('E!T', not '!T')")
+                bad = true
+            } else if (en != null) {
+                val et = resolveErrorType(en)
+                if (et.isError()) bad = true
+                errors = et
+            }
+            if (rt.isError() || bad) return tc.errorT
+            return tc.funcType(ps, rt, errors)
+        }
+        val n = tn.name
+        val envT = checker.context.lookup(n)
+        if (envT != null) {
+            if (rejectTypeArgs(tn, "type parameter")) return tc.errorT
+            checker.analysis?.parameter(tn, envT)
+            return envT
+        }
+        val width = constrainedWidth(n)
+        if (width != 0) {
+            if (rejectTypeArgs(tn, "type")) return tc.errorT
+            checker.analysis?.typeUse(tn, Span.empty())
+            return tc.widthType(width, n.startsWith("U"), false)
+        }
+        val scopedArray = n == "ScopedArray"
+        val arrayKind = if (scopedArray) ArrayKind.Mutable else arrayKindByName(n)
+        if (arrayKind != null) {
+            checker.analysis?.typeUse(tn, Span.empty())
+            if (tn.args.size() != 1) {
+                checker.error(tn.loc, "'$n' needs one type argument")
+                return tc.errorT
+            }
+            val a0 = tn.args[0]
+            val elem = if (scopedArray) resolveAnyType(a0) else resolveType(a0)
+            if (elem.isError()) return elem
+            if (scopedArray && !scopedElement(elem, a0.loc)) return tc.errorT
+            if (elem.isUnit() || elem.isNothing() || mentionsWidth(elem)) {
+                checker.error(a0.loc, "arrays of ${elem.name()} are not supported")
+                return tc.errorT
+            }
+            return if (scopedArray) tc.scopedArrayOf(elem) else tc.arrayOfKind(elem, arrayKind)
+        }
+        val nk = checker.packages.topKey(n, tn.loc)
+        val nkSym = SymbolTable.find(nk)
+        val gtpl = if (nkSym.isValid()) checker.topLevel.genericClasses[nkSym] else null
+        if (gtpl != null) {
+            checker.analysis?.typeUse(tn, gtpl.loc)
+            checker.packages.checkTopAccess(gtpl.loc.fileId, gtpl.visibility, gtpl.name, tn.loc)
+            val args = ArrayList<SemType>()
+            if (tn.args.isEmpty() && testNode === tn) {
+                args.addAll(inferTestArgs(tn, gtpl, testSubject) ?: return tc.errorT)
+            } else {
+                val resolved = resolveExplicitTypeArgs(gtpl.typeParams, tn.args,
+                    if (gtpl.isTrait) "trait" else "class", gtpl.name, tn.loc) ?: return tc.errorT
+                args.addAll(resolved)
+            }
+            val inst = checker.instantiation.instantiateClass(gtpl, args, tn.loc) ?: return tc.errorT
+            return inst.type
+        }
+        val alias = if (nkSym.isValid()) checker.topLevel.aliases[nkSym] else null
+        if (alias != null) {
+            checker.analysis?.typeUse(tn, alias.decl.loc)
+            checker.packages.checkTopAccess(alias.decl.loc.fileId, alias.decl.visibility, alias.decl.name, tn.loc)
+            if (rejectTypeArgs(tn, "type")) return tc.errorT
+            return aliasType(alias, tn.loc)
+        }
+        if (rejectTypeArgs(tn, "type")) return tc.errorT
+        val primitive = primitiveSpelling(n)
+        val foundCls = if (nkSym.isValid()) checker.topLevel.classes[nkSym] else null
+        checker.analysis?.classUse(tn, foundCls ?: prog.primitiveClasses[primitive])
+        return tc.primitiveNamed(primitive) ?: when (primitive) {
+            "Unit" -> tc.unitT
+            "Nothing" -> tc.nothingT
+            "String" -> tc.stringT
+            "Any" -> tc.anyT
+            else -> {
+                if (foundCls != null) {
+                    checker.packages.checkTopAccess(foundCls.fileId, foundCls.visibility, foundCls.name, tn.loc)
+                    foundCls.type
+                } else {
+                    checker.error(tn.loc, "unresolved type '$n'")
+                    tc.errorT
+                }
+            }
+        }
+    }
+}
+
+// The type arguments that cannot be left out: all up to the last parameter
+// without a default.
+internal fun requiredTypeArgs(tps: ArrayList<TypeParam>): Int {
+    var n = tps.size()
+    while (n > 0 && tps[n - 1].emptyDefault) n--
+    return n
+}
+
+internal fun typeArgCountError(kind: String, name: String, want: Int, got: Int): String =
+    "generic $kind '$name' expects $want type argument${if (want == 1) "" else "s"}, got $got"

@@ -122,7 +122,7 @@ loaded once is the same value forever.
 Today every load into a non-null destination is checked (`uninitialized non-null value in '...'`). The
 constructor-escape reason is gone, because an object literal computes every value, allocates, and stores
 every field before anyone holds the reference. What remains is arrays (§3.3) and `lateinit`, which lowers
-today to a nullable field with a check on every read (`isLateinit` in `compiler/sema/Symbols.kit`).
+today to a nullable field with a check on every read (`isLateinit` in `compiler/frontend/sema/Symbols.kit`).
 
 Already holds: objects and enums run their field initializers once, lazily, with a ready flag that traps
 re-entry (`cyclic initialization of 'C'`). Top-level globals have the same trap. Every non-null,

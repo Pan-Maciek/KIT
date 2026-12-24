@@ -1,0 +1,104 @@
+// The primitive and array types: their names, widths and spellings, as the source and the IR both know them.
+
+import kit.collection.*
+import kit.core.*
+import kit.text.*
+
+// The kind describes the arithmetic carrier of a constrained integer.
+// A zero integerBits marks a non-integer, including Char and Boolean.
+enum class SemTypeKind(val sourceName: String, val irName: String, val integerBits: Int, val unsigned: Boolean) {
+    Error("<error>", "void", 0, false),
+    Nothing("Nothing", "void", 0, false),
+    Unit("Unit", "void", 0, false),
+    Int("Int", "i32", 32, false),
+    Long("Long", "i64", 64, false),
+    Double("Double", "f64", 0, false),
+    Boolean("Boolean", "bool", 0, false),
+    Int8("Int8", "i8", 8, false),
+    Char("Char", "char", 0, false),
+    UInt8("UInt8", "u8", 8, true),
+    Short("Short", "i16", 16, false),
+    UShort("UShort", "u16", 16, true),
+    UInt("UInt", "u32", 32, true),
+    ULong("ULong", "u64", 64, true),
+    Range("", "", 0, false),
+    Null("Nothing?", "", 0, false),
+    String("String", "String", 0, false),
+    Class("", "", 0, false),
+    Array("", "", 0, false),
+    Func("", "", 0, false),
+    Any("Any", "Any", 0, false),
+    Param("", "", 0, false),
+    Struct("", "", 0, false);
+
+    fun isNarrowInt(): Boolean = integerBits in 1..16
+
+    // Zero for kinds without a fixed primitive representation.
+    fun storageBytes(): Int = when (this) {
+        SemTypeKind.Boolean -> 1
+        SemTypeKind.Char -> 4
+        SemTypeKind.Double -> 8
+        else -> integerBits / 8
+    }
+}
+
+// Normalize only at primitive lookup. Keep source spelling for references,
+// and use the same SemType and primitive class for either spelling.
+fun primitiveSpelling(n: String): String = when (n) {
+    "Int16" -> "Short"
+    "Int32" -> "Int"
+    "Int64" -> "Long"
+    "Byte", "UByte" -> "UInt8"
+    "UInt16" -> "UShort"
+    "UInt32" -> "UInt"
+    "UInt64" -> "ULong"
+    else -> n
+}
+
+fun isBuiltinTypeName(n: String): Boolean {
+    val name = primitiveSpelling(n)
+    // The kinds a name alone denotes are spelled by their `sourceName`; the others have none that is an identifier.
+    for (k in SemTypeKind.entries) if (k.sourceName == name) return true
+    // `Float` is kept for a future 32-bit type.
+    return name == "Float" || arrayKindByName(name) != null || constrainedWidth(n) != 0
+}
+
+// Recognize only canonical decimal widths. Standard widths already have
+// primitive aliases with their own arithmetic and conversion rules.
+fun constrainedWidth(name: String): Int {
+    val start = when {
+        name.startsWith("Int") -> 3
+        name.startsWith("UInt") -> 4
+        else -> return 0
+    }
+    return constrainedWidthSuffix(name, start)
+}
+
+// The bits of the smallest integer of 8, 16, 32 or 64 bits that holds `width` bits.
+fun storageBits(width: Int): Int = if (width <= 8) 8 else if (width <= 16) 16 else if (width <= 32) 32 else 64
+
+// The width that `name` spells if it is a constrained integer type, such as
+// `i3` or `u33`; else 0. The standard widths are ordinary primitives.
+fun irWidthOf(name: String): Int {
+    if (!name.startsWith("i") && !name.startsWith("u")) return 0
+    return constrainedWidthSuffix(name, 1)
+}
+
+// The same precision rules apply to source names, IR names and decoded images.
+// Standard storage widths have ordinary primitive types.
+fun isConstrainedWidth(width: Int): Boolean = width in 1..<64 && storageBits(width) != width
+
+fun constrainedWidthSuffix(name: String, start: Int): Int {
+    if (name.length <= start || name.length > start + 2 || name.byteAt(start).toInt() == '0'.code) return 0
+    val width = try? parseUnsignedInt(name.substring(start)) ?: return 0
+    return if (isConstrainedWidth(width)) width else 0
+}
+
+enum class ArrayKind(val typeName: String) {
+    Mutable("Array"), Immutable("ImmutableArray"), ReadOnly("ReadOnlyArray")
+}
+
+fun arrayKindByName(name: String): ArrayKind? {
+    for (k in ArrayKind.entries) if (k.typeName == name) return k
+    return null
+}

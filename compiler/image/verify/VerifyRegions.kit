@@ -1,0 +1,2527 @@
+// In-memory S1 scoped-types verification boundary (docs/design/scoped-types-s1-s2-plan.md, §3).
+//
+// This pass validates structural region metadata (scope tree, entry blocks,
+// block/register storage scopes, exact per-edge transitions, summaries) and
+// runs a forward worklist dataflow over the M0 region model
+// (`compiler/image/regions/{Model,Summaries,State}.kit`).
+//
+// Serialized v36 image codecs and source syntax belong to M2/M3. Tests attach
+// `RegionProgramMeta` in memory. Production verification entries never enable
+// `allowByrefReturnsForTest`.
+
+import kit.collection.*
+import kit.core.*
+
+// Image-wide in-memory region metadata for M1 verification.
+class RegionProgramMeta(val fnMeta: ArrayList<FnRegionMeta?>) {
+    val structKinds = HashMap<String, RegionStructKind>()
+
+    fun structKind(name: String): RegionStructKind {
+        return structKinds[name] ?: RegionStructKind.Ordinary
+    }
+}
+
+fun emptyRegionProgramMeta(fnCount: Int): RegionProgramMeta {
+    val list = ArrayList<FnRegionMeta?>()
+    for (i in 0..<fnCount) list.add(null)
+    return RegionProgramMeta(list)
+}
+
+// Production entry with in-memory region metadata: keeps the byref-return ban
+// and all indirect/extern/function-type restrictions intact.
+fun verifyImageRegions(img: ImgImage, meta: RegionProgramMeta): ArrayList<String> =
+    verifyImageRegionsContext(buildImageIndex(img), meta, false).errors
+
+// Test-only verification entry for isolated S1 fixtures (`tests/verify/Regions.kit`).
+// Allows direct non-extern non-capturing `byref<struct<...>>` results only when
+// verified with region metadata. Never call this from production/CLI paths.
+internal fun verifyImageRegionsForTest(img: ImgImage, meta: RegionProgramMeta): ArrayList<String> =
+    verifyImageRegionsContext(buildImageIndex(img), meta, true).errors
+
+// The metadata an image carries: its decoded Regions section and struct kinds.
+internal fun regionProgramMetaOf(img: ImgImage): RegionProgramMeta {
+    val regions = img.regions
+    val list = ArrayList<FnRegionMeta?>()
+    if (regions == null) {
+        for (i in 0..<img.functions.size()) list.add(null)
+    } else {
+        list.addAll(regions.fnMeta)
+    }
+    val meta = RegionProgramMeta(list)
+    for (st in img.structs) {
+        if (st.kind != RegionStructKind.Ordinary) meta.structKinds[st.name] = st.kind
+    }
+    return meta
+}
+
+// Region checks for an image, after `verifyImageInto`. Module parts carry no records
+// until they are linked, so a part without any is not checked here.
+internal fun verifyImageRegionsStored(vc: VerifyContext) {
+    if ((vc.img.flags and kFlagPart) != 0u && !hasRegionRecords(vc.img)) return
+    verifyRegions(vc, regionProgramMetaOf(vc.img), false)
+}
+
+internal fun hasRegionRecords(img: ImgImage): Boolean {
+    val regions = img.regions
+    if (regions == null) return false
+    for (fm in regions.fnMeta) if (fm != null) return true
+    return false
+}
+
+// Gives a linked program without region records its records: every function that needs one gets
+// a single frame scope and the summary its body implies (source contracts and nested scopes are
+// not lowered yet). The region checks run as part of the same pass.
+internal fun inferImageRegions(vc: VerifyContext) {
+    val meta = regionProgramMetaOf(vc.img)
+    for (fi in 0..<vc.img.functions.size()) {
+        val fn = vc.img.functions[fi]
+        if (fn.isExtern || !functionRequiresRegions(vc, meta, fn, fi)) continue
+        val scopes = ScopeTree.root()
+        val entryBlocks = ArrayList<Int>()
+        entryBlocks.add(0)
+        val blockScopes = ArrayList<Int>()
+        for (i in 0..<fn.blocks.size()) blockScopes.add(0)
+        val regScopes = ArrayList<Int>()
+        for (i in 0..<fn.regs.size()) regScopes.add(0)
+        val modes = ArrayList<ParamMode>()
+        for (p in 0..<fn.numParams) {
+            modes.add(
+                if (fn.regs[p].type !is IrByrefType) ParamMode.Value
+                else if (p == 0 && fn.regs[p].name == "this") ParamMode.Receiver
+                else ParamMode.MutableRef
+            )
+        }
+        meta.fnMeta[fi] = FnRegionMeta(
+            scopes, entryBlocks, blockScopes, regScopes,
+            expectedRegionTransitions(vc, fn, fi, scopes, blockScopes),
+            RegionSummary.inferred(modes, ComponentOrigins.empty(), WriteMap.empty())
+        )
+    }
+    verifyRegions(vc, meta, true)
+    for (fi in 0..<vc.img.functions.size()) vc.img.functions[fi].hasRegions = meta.fnMeta[fi] != null
+    vc.img.regions = ImgRegions(meta.fnMeta, ArrayList<ImgRegionImport>())
+}
+
+internal fun verifyImageRegionsContext(
+    index: ImageIndex, meta: RegionProgramMeta, allowByrefReturnsForTest: Boolean
+): VerifyContext {
+    val vc = VerifyContext(index.img, index)
+    vc.allowByrefReturnsForTest = allowByrefReturnsForTest
+    verifyImageInto(vc)
+    if (vc.errors.isEmpty()) verifyRegions(vc, meta, false)
+    return vc
+}
+
+// Computes the exact canonical transition list for a function from its CFG and
+// scope maps. Both the verifier and M1 tests can build transitions from this
+// single source of truth; tests then mutate individual edges to catch violations.
+internal fun expectedRegionTransitions(
+    vc: VerifyContext, fn: ImgFunction, fnIdx: Int, scopes: ScopeTree, blockScopes: ArrayList<Int>
+): ArrayList<RegionEdgeTransition> {
+    val out = ArrayList<RegionEdgeTransition>()
+    val succ = ArrayList<Int>()
+    val fInfo = vc.fnInfos[fnIdx]
+    for (bi in 0..<fn.blocks.size()) {
+        val b = fn.blocks[bi]
+        val srcScope = blockScopes[bi]
+        collectSuccessors(fn, b, succ)
+        for (si in 0..<succ.size()) {
+            val dst = succ[si]
+            val ops = if (dst in 0..<blockScopes.size()) {
+                computeEdgeOps(scopes, srcScope, blockScopes[dst])
+            } else {
+                ArrayList<RegionScopeOp>()
+            }
+            out.add(RegionEdgeTransition(RegionEdgeKey(bi, RegionEdgeKind.Normal, si), ops))
+        }
+        for (hi in 0..<fn.handlers.size()) {
+            val h = fn.handlers[hi]
+            if (bi >= h.startBlock && bi < h.endBlock &&
+                blockHasCatchableFault(vc, fn, fInfo, bi)) {
+                val dst = h.handlerBlock
+                val ops = if (dst in 0..<blockScopes.size() &&
+                    scopes.contains(blockScopes[dst], srcScope)) {
+                    computePopOps(scopes, srcScope, blockScopes[dst])
+                } else {
+                    ArrayList<RegionScopeOp>()
+                }
+                out.add(RegionEdgeTransition(RegionEdgeKey(bi, RegionEdgeKind.Handler, hi), ops))
+            }
+        }
+        if (!b.instrs.isEmpty()) {
+            val term = b.instrs[b.instrs.size() - 1]
+            if (term.op == Opcode.Ret) {
+                out.add(
+                    RegionEdgeTransition(
+                        RegionEdgeKey(bi, RegionEdgeKind.Return, 0),
+                        computeExitFrameOps(scopes, srcScope)
+                    )
+                )
+            } else if (term.op == Opcode.RetErr) {
+                out.add(
+                    RegionEdgeTransition(
+                        RegionEdgeKey(bi, RegionEdgeKind.ErrorReturn, 0),
+                        computeExitFrameOps(scopes, srcScope)
+                    )
+                )
+            }
+        }
+        if (blockHasUncaughtFault(vc, fn, fInfo, bi)) {
+            out.add(
+                RegionEdgeTransition(
+                    RegionEdgeKey(bi, RegionEdgeKind.Fault, 0),
+                    computeExitFrameOps(scopes, srcScope)
+                )
+            )
+        }
+    }
+    return out
+}
+
+// ---- Scope chain & transition helpers -------------------------------------
+
+private fun scopeChain(scopes: ScopeTree, scope: Int): ArrayList<Int> {
+    val rev = ArrayList<Int>()
+    var cur = scope
+    while (cur >= 0) {
+        rev.add(cur)
+        cur = scopes.parentId(cur)
+    }
+    val out = ArrayList<Int>()
+    var i = rev.size() - 1
+    while (i >= 0) {
+        out.add(rev[i])
+        i--
+    }
+    return out
+}
+
+private fun computeEdgeOps(
+    scopes: ScopeTree, srcScope: Int, dstScope: Int
+): ArrayList<RegionScopeOp> {
+    val srcChain = scopeChain(scopes, srcScope)
+    val dstChain = scopeChain(scopes, dstScope)
+    var common = 0
+    while (common < srcChain.size() && common < dstChain.size() &&
+        srcChain[common] == dstChain[common]) {
+        common++
+    }
+    val ops = ArrayList<RegionScopeOp>()
+    var i = srcChain.size() - 1
+    while (i >= common) {
+        ops.add(RegionScopeOp(RegionScopeOpKind.Exit, srcChain[i]))
+        i--
+    }
+    var j = common
+    while (j < dstChain.size()) {
+        ops.add(RegionScopeOp(RegionScopeOpKind.Enter, dstChain[j]))
+        j++
+    }
+    return ops
+}
+
+private fun computePopOps(
+    scopes: ScopeTree, srcScope: Int, ancestorScope: Int
+): ArrayList<RegionScopeOp> {
+    val ops = ArrayList<RegionScopeOp>()
+    var cur = srcScope
+    while (cur != ancestorScope && cur >= 0) {
+        ops.add(RegionScopeOp(RegionScopeOpKind.Exit, cur))
+        cur = scopes.parentId(cur)
+    }
+    return ops
+}
+
+private fun computeExitFrameOps(scopes: ScopeTree, srcScope: Int): ArrayList<RegionScopeOp> {
+    val ops = ArrayList<RegionScopeOp>()
+    var cur = srcScope
+    while (cur >= 0) {
+        ops.add(RegionScopeOp(RegionScopeOpKind.Exit, cur))
+        cur = scopes.parentId(cur)
+    }
+    return ops
+}
+
+private fun renderOps(ops: List<RegionScopeOp>): String {
+    val sb = StringBuilder()
+    sb.append("[")
+    for (i in 0..<ops.size()) {
+        if (i > 0) sb.append(", ")
+        sb.append(ops[i].render())
+    }
+    sb.append("]")
+    return sb.toString()
+}
+
+// ---- Fault classification -------------------------------------------------
+
+// Complete audit of JIT/runtime raise sites (src/jit/cpu/x64/{arithmetic,calls,dispatch,heap,wide}.cpp):
+// - kRaiseNull/DivZero/Bounds/NegLen/ViewBounds/Cast/Uninitialized/Resolve*/Oom/Pending
+// - kRaiseTrap -> [std]PanicException (src/jit/share/exceptions.cpp:188), catchable iff the
+//   image defines [std]PanicException.
+// - GlobalLoad/GlobalStore -> init_check / check_loaded; ConstObj/ConstEntries -> immortal_check.
+// - RefLoad(.ref) -> check_loaded (kRaiseUninitialized).
+// - Div/Rem -> integer only (f64 never traps).
+// Structural handler transitions and dataflow share `canInstrRaiseCatchableFault` so they stay
+// strictly aligned.
+private fun canInstrFault(vc: VerifyContext, fInfo: ImageFnInfo, ins: ImgInstr): Boolean {
+    return when (ins.op) {
+        Opcode.Throw,
+            Opcode.Trap,
+            Opcode.Call,
+            Opcode.CallTry,
+            Opcode.CallIface,
+            Opcode.CallIfaceTry,
+            Opcode.CallT,
+            Opcode.ClosureCall,
+            Opcode.ClosureCallTry,
+            Opcode.OptUnwrap,
+            Opcode.NonNull,
+            Opcode.Cast,
+            Opcode.New,
+            Opcode.NewInline,
+            Opcode.ClosureNew,
+            Opcode.ArrayNew,
+            Opcode.ArrayFreeze,
+            Opcode.ArrayLen,
+            Opcode.ArrayLoad,
+            Opcode.ArrayStore,
+            Opcode.FieldLoad,
+            Opcode.FieldStore,
+            Opcode.FieldArrayLen,
+            Opcode.FieldArrayLoad,
+            Opcode.FieldArrayStore,
+            Opcode.GlobalLoad,
+            Opcode.GlobalStore,
+            Opcode.ConstObj,
+            Opcode.ConstEntries,
+            Opcode.StringLen,
+            Opcode.Print,
+            Opcode.ClosureCap,
+            Opcode.RefElem,
+            Opcode.RefView -> true
+        Opcode.Div, Opcode.Rem -> ins.mod != TypeKind.F64
+        Opcode.RefLoad -> ins.mod == TypeKind.Ref
+        Opcode.RefField ->
+            // Struct `ref.field` is pure offset arithmetic; class `ref.field` null-checks.
+            ins.imm in 0..<fInfo.memberClassIndices.size() && fInfo.memberClassIndices[ins.imm] >= 0
+        else -> false
+    }
+}
+
+private fun canInstrRaiseCatchableFault(
+    vc: VerifyContext, fInfo: ImageFnInfo, ins: ImgInstr
+): Boolean {
+    if (ins.op == Opcode.Trap) return vc.findClass("[std]PanicException") >= 0
+    return canInstrFault(vc, fInfo, ins)
+}
+
+private fun blockHasCatchableFault(
+    vc: VerifyContext, fn: ImgFunction, fInfo: ImageFnInfo, bi: Int
+): Boolean {
+    val b = fn.blocks[bi]
+    for (ins in b.instrs) {
+        if (canInstrRaiseCatchableFault(vc, fInfo, ins)) return true
+    }
+    return false
+}
+
+private fun handlerCatchesAll(vc: VerifyContext, fn: ImgFunction, bi: Int): Boolean {
+    for (h in fn.handlers) {
+        if (bi >= h.startBlock && bi < h.endBlock && h.catchClass == "Any") return true
+    }
+    return false
+}
+
+private fun trapDefinitelyCaught(vc: VerifyContext, fn: ImgFunction, bi: Int): Boolean {
+    val panicIdx = vc.findClass("[std]PanicException")
+    if (panicIdx < 0) return false
+    val panicType = verifyClassSelfType(vc.img.classes[panicIdx])
+    val savedCtx = vc.ctx
+    vc.ctx = fn.typeParams
+    var caught = false
+    for (h in fn.handlers) {
+        if (bi < h.startBlock || bi >= h.endBlock) continue
+        if (h.catchClass == "Any") {
+            caught = true
+            break
+        }
+        val ci = vc.findClass(h.catchClass)
+        if (ci >= 0 && verifyIsSubtype(vc, panicType, verifyClassSelfType(vc.img.classes[ci]))) {
+            caught = true
+            break
+        }
+    }
+    vc.ctx = savedCtx
+    return caught
+}
+
+private fun throwDefinitelyCaught(
+    vc: VerifyContext, fn: ImgFunction, bi: Int, exReg: Int
+): Boolean {
+    if (exReg !in 0..<fn.regs.size()) return false
+    val exType = fn.regs[exReg].type
+    val savedCtx = vc.ctx
+    vc.ctx = fn.typeParams
+    var caught = false
+    for (h in fn.handlers) {
+        if (bi < h.startBlock || bi >= h.endBlock) continue
+        if (h.catchClass == "Any") {
+            caught = true
+            break
+        }
+        if (isIrUntypedRef(exType)) continue
+        val ci = vc.findClass(h.catchClass)
+        if (ci >= 0 && verifyIsSubtype(vc, exType, verifyClassSelfType(vc.img.classes[ci]))) {
+            caught = true
+            break
+        }
+    }
+    vc.ctx = savedCtx
+    return caught
+}
+
+private fun blockHasUncaughtFault(
+    vc: VerifyContext, fn: ImgFunction, fInfo: ImageFnInfo, bi: Int
+): Boolean {
+    val b = fn.blocks[bi]
+    val catchAll = handlerCatchesAll(vc, fn, bi)
+    for (ins in b.instrs) {
+        if (ins.op == Opcode.Trap) {
+            if (!trapDefinitelyCaught(vc, fn, bi)) return true
+            continue
+        }
+        if (ins.op == Opcode.Throw) {
+            if (!throwDefinitelyCaught(vc, fn, bi, ins.a)) return true
+            continue
+        }
+        if (!catchAll && canInstrFault(vc, fInfo, ins)) return true
+    }
+    return false
+}
+
+// ---- Type / path helpers --------------------------------------------------
+
+// Note for M2: raw serialized path/scope indices MUST be bounds-checked before
+// constructing M0 `require`-based types (`RegionPath`, `ScopeTree`, `RegionPlace`, `Origin`).
+// Depth exhaustion fails closed (returns true) so deeply nested types cannot bypass checks.
+private fun hasScopedOrByref(
+    meta: RegionProgramMeta, vc: VerifyContext, t: IrType, depth: Int
+): Boolean {
+    if (depth > 64) return true
+    if (t is IrByrefType) return true
+    if (t is IrStructType) {
+        if (meta.structKind(t.base) != RegionStructKind.Ordinary) return true
+        val si = vc.findStruct(t.base)
+        if (si < 0) return false
+        val st = vc.img.structs[si]
+        val args = irStructTypeArgs(t)
+        for (f in st.fields) {
+            val ft = if (args.isEmpty()) f.type else substituteIrType(f.type, args) ?: return true
+            if (hasScopedOrByref(meta, vc, ft, depth + 1)) return true
+        }
+    }
+    return false
+}
+
+// True when values of type `t` carry dependency/owner provenance (scoped values,
+// byrefs, managed references, unknown type parameters, or aggregates containing them).
+// Ordinary scalar-only structs have no dependency-bearing components.
+private fun hasDependencyComponents(
+    meta: RegionProgramMeta, vc: VerifyContext, t: IrType, depth: Int
+): Boolean {
+    if (depth > 64) return true
+    if (t is IrByrefType || t is IrRefType || t is IrParamType) return true
+    if (t is IrStructType) {
+        if (meta.structKind(t.base) != RegionStructKind.Ordinary) return true
+        val si = vc.findStruct(t.base)
+        if (si < 0) return false
+        val st = vc.img.structs[si]
+        val args = irStructTypeArgs(t)
+        for (f in st.fields) {
+            val ft = if (args.isEmpty()) f.type else substituteIrType(f.type, args) ?: return true
+            if (hasDependencyComponents(meta, vc, ft, depth + 1)) return true
+        }
+        return false
+    }
+    return false
+}
+
+// Follows a field-index path from `rootType`, returning the component's type
+// or null if any segment is out of range or applies to a non-aggregate type.
+private fun resolvePathType(vc: VerifyContext, rootType: IrType, path: RegionPath): IrType? {
+    var cur = rootType
+    if (cur is IrByrefType) cur = cur.elem
+    for (i in 0..<path.size()) {
+        val seg = path.fieldAt(i)
+        if (cur is IrStructType) {
+            val si = vc.findStruct(cur.base)
+            if (si < 0) return null
+            val st = vc.img.structs[si]
+            if (seg !in 0..<st.fields.size()) return null
+            val args = irStructTypeArgs(cur)
+            val ft = st.fields[seg].type
+            cur = if (args.isEmpty()) ft else substituteIrType(ft, args) ?: return null
+        } else if (isIrClass(cur)) {
+            val ci = vc.findClass(irClassName(cur))
+            if (ci < 0) return null
+            val cls = vc.img.classes[ci]
+            if (seg !in 0..<cls.fields.size()) return null
+            val args = irClassTypeArgs(cur)
+            val ft = cls.fields[seg].type
+            cur = if (args.isEmpty()) ft else substituteIrType(ft, args) ?: return null
+        } else {
+            return null
+        }
+    }
+    return cur
+}
+
+private fun isWritableRefMode(mode: ParamMode): Boolean =
+    mode == ParamMode.MutableRef || mode == ParamMode.Receiver
+
+private fun paramExposesPlace(fn: ImgFunction, summary: RegionSummary, param: Int): Boolean {
+    if (param !in 0..<fn.numParams || param >= summary.paramModes.size()) return false
+    val mode = summary.paramModes[param]
+    return mode != ParamMode.Value && fn.regs[param].type is IrByrefType
+}
+
+private fun paramWritablePlace(fn: ImgFunction, summary: RegionSummary, param: Int): Boolean {
+    if (param !in 0..<fn.numParams || param >= summary.paramModes.size()) return false
+    val mode = summary.paramModes[param]
+    return isWritableRefMode(mode) && fn.regs[param].type is IrByrefType
+}
+
+private fun regIsRef(t: IrType): Boolean = t is IrRefType
+
+private fun isReadableComponent(value: ValueState, path: RegionPath): Boolean {
+    val exact = value.validity.get(path)
+    if (exact.poisoned) return false
+    for (entry in value.validity.entries()) {
+        if (path.isProperPrefixOf(entry.path) && entry.validity.poisoned) return false
+    }
+    if (exact.isReadable()) return true
+    var cur = path.parent()
+    while (cur != null) {
+        val v = value.validity.get(cur)
+        if (v.poisoned) return false
+        if (v.isReadable()) return true
+        cur = cur.parent()
+    }
+    return false
+}
+
+private fun projectPointerOrigins(origins: ComponentOrigins, rel: RegionPath): ComponentOrigins {
+    val base = origins.originsAt(RegionPath.root())
+    return ComponentOrigins.single(RegionPath.root(), base.refinePaths(rel))
+}
+
+private fun readSubComponents(origins: ComponentOrigins, path: RegionPath): ComponentOrigins {
+    val sub = origins.subComponents(path)
+    if (!sub.isEmpty()) return sub
+    val inherited = origins.originsAt(path)
+    if (inherited.isEmpty()) return ComponentOrigins.empty()
+    return ComponentOrigins.single(RegionPath.root(), inherited)
+}
+
+private fun originsDependOnLocal(origins: OriginSet): Boolean {
+    for (o in origins.list()) if (o.isLocal()) return true
+    return false
+}
+
+// Whether the write stores something that can carry a lexical borrow. An ordinary managed value
+// keeps its object alive wherever it goes.
+private fun writesLexicalValue(
+    meta: RegionProgramMeta, vc: VerifyContext, fn: ImgFunction, w: WriteEntry
+): Boolean {
+    val pt = fn.regs[w.destination.paramIndex()].type
+    var t = resolvePathType(vc, pt, w.destination.path) ?: return true
+    if (t is IrByrefType) t = t.elem
+    return hasScopedOrByref(meta, vc, t, 0)
+}
+
+private fun writeMapHasLifetimeOrigins(
+    meta: RegionProgramMeta, vc: VerifyContext, fn: ImgFunction, writes: WriteMap
+): Boolean {
+    for (w in writes.entries()) {
+        if (!w.origins.isEmpty() && writesLexicalValue(meta, vc, fn, w)) return true
+    }
+    return false
+}
+
+private fun summaryHasLifetimeResult(
+    meta: RegionProgramMeta, vc: VerifyContext, fn: ImgFunction, summary: RegionSummary
+): Boolean {
+    if (hasScopedOrByref(meta, vc, fn.ret, 0)) return true
+    val b = summary.bounds
+    return b != null && !b.isEmpty()
+}
+
+// Plan §2.1: require region metadata for ANY function whose signature,
+// registers, captures, referenced members/globals/type-ops, calls (including
+// substituted arguments), or body instructions touch byref/scoped/ref-op shapes.
+private fun functionRequiresRegions(
+    vc: VerifyContext, meta: RegionProgramMeta, fn: ImgFunction, fnIdx: Int
+): Boolean {
+    if (hasScopedOrByref(meta, vc, fn.ret, 0)) return true
+    for (r in fn.regs) if (hasScopedOrByref(meta, vc, r.type, 0)) return true
+    for (ct in fn.captures) if (hasScopedOrByref(meta, vc, ct, 0)) return true
+    for (t in fn.typeOps) if (hasScopedOrByref(meta, vc, t, 0)) return true
+    val fInfo = vc.fnInfos[fnIdx]
+    for (mr in fn.members) {
+        if (meta.structKind(mr.cls) != RegionStructKind.Ordinary) return true
+        for (ta in mr.typeArgs) if (hasScopedOrByref(meta, vc, ta, 0)) return true
+    }
+    for (gi in fInfo.globalIndices) {
+        if (gi in 0..<vc.img.globals.size() &&
+            hasScopedOrByref(meta, vc, vc.img.globals[gi].type, 0)) return true
+    }
+    for (ci in 0..<fn.calls.size()) {
+        val call = fn.calls[ci]
+        for (ta in call.typeArgs) if (hasScopedOrByref(meta, vc, ta, 0)) return true
+        val calleeIdx = fInfo.callCalleeIndices[ci]
+        if (call.method.isEmpty() && calleeIdx in 0..<vc.img.functions.size()) {
+            val callee = vc.img.functions[calleeIdx]
+            if (hasScopedOrByref(meta, vc, callee.ret, 0)) return true
+            for (p in 0..<callee.numParams) {
+                if (p < callee.regs.size() && hasScopedOrByref(meta, vc, callee.regs[p].type, 0))
+                    return true
+            }
+        }
+    }
+    for (b in fn.blocks) {
+        for (ins in b.instrs) {
+            when (ins.op) {
+                Opcode.RefLocal,
+                    Opcode.RefField,
+                    Opcode.RefElem,
+                    Opcode.RefView,
+                    Opcode.RefLoad,
+                    Opcode.RefStore -> return true
+                else -> {}
+            }
+        }
+    }
+    return false
+}
+
+// ---- Top-level orchestration & SCC ordering -------------------------------
+
+// `infer`: the summaries in `meta` are placeholders; replace each with the derived one instead of
+// comparing them.
+private fun verifyRegions(vc: VerifyContext, meta: RegionProgramMeta, infer: Boolean) {
+    val n = vc.img.functions.size()
+    if (meta.fnMeta.size() != n) {
+        vc.error("region metadata count (${meta.fnMeta.size()}) does not match function count ($n)")
+        return
+    }
+
+    // 1. Structural & metadata validation for every function.
+    val structOk = BitSet(n)
+    for (fi in 0..<n) {
+        val fn = vc.img.functions[fi]
+        val fm = meta.fnMeta[fi]
+        vc.fn = fn
+        vc.fnIndex = fi
+        vc.block = null
+        vc.instr = null
+        vc.ctx = fn.typeParams
+
+        if (fn.isExtern) {
+            if (fm != null) vc.error("extern function cannot have region metadata")
+            if (hasScopedOrByref(meta, vc, fn.ret, 0))
+                vc.error("extern function cannot return a scoped/byref type")
+            for (r in fn.regs) {
+                if (hasScopedOrByref(meta, vc, r.type, 0))
+                    vc.error("extern function cannot take a scoped/byref parameter")
+            }
+            continue
+        }
+        if (fm == null) {
+            if (functionRequiresRegions(vc, meta, fn, fi)) {
+                vc.error("function '${fn.name}' requires region metadata")
+            }
+            continue
+        }
+        val before = vc.errors.size()
+        verifyFnRegionStructure(vc, meta, fn, fi, fm)
+        if (vc.errors.size() == before) structOk.set(fi)
+    }
+    vc.fn = null
+    vc.fnIndex = -1
+    vc.block = null
+    vc.instr = null
+    vc.ctx = null
+
+    // 2. Order functions with valid metadata by Tarjan SCC (callees first).
+    val sccs = computeRegionSccs(vc, meta, structOk)
+    for (scc in sccs) {
+        var isRecursive = scc.size() > 1
+        if (scc.size() == 1) {
+            val fi = scc[0]
+            if (fnCallsSelf(vc, fi)) isRecursive = true
+        }
+        if (isRecursive) {
+            // Inferred summaries of a recursive group start empty and grow to a fixed point;
+            // only the pass over the final summaries reports.
+            if (infer) {
+                val before = vc.errors.size()
+                var changed = true
+                var rounds = 0
+                while (changed && rounds < 32) {
+                    changed = false
+                    rounds++
+                    for (fi in scc) {
+                        if (verifyFnRegionDataflow(vc, meta, fi, meta.fnMeta[fi]!!, true, true)) changed = true
+                    }
+                }
+                while (vc.errors.size() > before) vc.errors.removeAt(vc.errors.size() - 1)
+            }
+            var groupOk = true
+            for (fi in scc) {
+                val fn = vc.img.functions[fi]
+                val fm = meta.fnMeta[fi]!!
+                vc.fn = fn
+                vc.fnIndex = fi
+                vc.block = null
+                vc.instr = null
+                vc.ctx = fn.typeParams
+                if (summaryHasLifetimeResult(meta, vc, fn, fm.summary) && !fm.summary.declared) {
+                    vc.error(
+                        "recursive function '${fn.name}' with scoped/byref result requires declared result bounds"
+                    )
+                    groupOk = false
+                }
+                if (writeMapHasLifetimeOrigins(meta, vc, fn, fm.summary.writes)) {
+                    vc.error(
+                        "recursive function '${fn.name}' cannot declare lifetime-bearing writes"
+                    )
+                    groupOk = false
+                }
+            }
+            if (groupOk) {
+                for (fi in scc) verifyFnRegionDataflow(vc, meta, fi, meta.fnMeta[fi]!!, true, infer)
+            }
+        } else {
+            val fi = scc[0]
+            verifyFnRegionDataflow(vc, meta, fi, meta.fnMeta[fi]!!, false, infer)
+        }
+    }
+    vc.fn = null
+    vc.fnIndex = -1
+    vc.block = null
+    vc.instr = null
+    vc.ctx = null
+}
+
+private fun fnCallsSelf(vc: VerifyContext, fi: Int): Boolean {
+    val fn = vc.img.functions[fi]
+    val fInfo = vc.fnInfos[fi]
+    for (b in fn.blocks) {
+        for (ins in b.instrs) {
+            if (plainCall(ins.op) == Opcode.Call && ins.imm in 0..<fInfo.callCalleeIndices.size()) {
+                if (fInfo.callCalleeIndices[ins.imm] == fi) return true
+            }
+        }
+    }
+    return false
+}
+
+// Tarjan SCC returning components in reverse topological order (callees first).
+private fun computeRegionSccs(
+    vc: VerifyContext, meta: RegionProgramMeta, structOk: BitSet
+): ArrayList<ArrayList<Int>> {
+    val n = vc.img.functions.size()
+    val index = Array<Int>(n) { _ -> -1 }
+    val lowlink = Array<Int>(n) { _ -> -1 }
+    val onStack = BitSet(n)
+    val stack = ArrayList<Int>()
+    val sccs = ArrayList<ArrayList<Int>>()
+    var nextIndex = 0
+
+    // Iterative Tarjan DFS.
+    val workFn = ArrayList<Int>()
+    val workEdge = ArrayList<Int>()
+    val adj = Array<ArrayList<Int>>(n) { i ->
+        val edges = ArrayList<Int>()
+        if (i in structOk) {
+            val fn = vc.img.functions[i]
+            val fInfo = vc.fnInfos[i]
+            for (b in fn.blocks) {
+                for (ins in b.instrs) {
+                    if (plainCall(ins.op) == Opcode.Call &&
+                        ins.imm in 0..<fInfo.callCalleeIndices.size()) {
+                        val callee = fInfo.callCalleeIndices[ins.imm]
+                        if (callee in structOk && !edges.contains(callee)) edges.add(callee)
+                    }
+                }
+            }
+        }
+        edges
+    }
+
+    for (start in 0..<n) {
+        if (start !in structOk || index[start] >= 0) continue
+        index[start] = nextIndex
+        lowlink[start] = nextIndex
+        nextIndex++
+        stack.add(start)
+        onStack.set(start)
+        workFn.add(start)
+        workEdge.add(0)
+
+        while (!workFn.isEmpty()) {
+            val top = workFn.size() - 1
+            val v = workFn[top]
+            val ei = workEdge[top]
+            if (ei < adj[v].size()) {
+                workEdge[top] = ei + 1
+                val w = adj[v][ei]
+                if (index[w] < 0) {
+                    index[w] = nextIndex
+                    lowlink[w] = nextIndex
+                    nextIndex++
+                    stack.add(w)
+                    onStack.set(w)
+                    workFn.add(w)
+                    workEdge.add(0)
+                } else if (w in onStack) {
+                    if (index[w] < lowlink[v]) lowlink[v] = index[w]
+                }
+            } else {
+                workFn.removeAt(top)
+                workEdge.removeAt(top)
+                if (!workFn.isEmpty()) {
+                    val parent = workFn[workFn.size() - 1]
+                    if (lowlink[v] < lowlink[parent]) lowlink[parent] = lowlink[v]
+                }
+                if (lowlink[v] == index[v]) {
+                    val comp = ArrayList<Int>()
+                    while (true) {
+                        val w = stack.pop()
+                        onStack.clear(w)
+                        comp.add(w)
+                        if (w == v) break
+                    }
+                    sccs.add(comp)
+                }
+            }
+        }
+    }
+    return sccs
+}
+
+// ---- Structural validation ------------------------------------------------
+
+private fun verifyFnRegionStructure(
+    vc: VerifyContext, meta: RegionProgramMeta, fn: ImgFunction, fnIdx: Int, fm: FnRegionMeta
+) {
+    val scopes = fm.scopes
+    val nscopes = scopes.size()
+    val nblocks = fn.blocks.size()
+    val nregs = fn.regs.size()
+
+    if (nscopes < 1 || scopes.kind(0) != ScopeKind.Frame || scopes.parentId(0) != -1) {
+        vc.error("region scope tree must be rooted at Frame(0)")
+        return
+    }
+    for (s in 1..<nscopes) {
+        if (scopes.kind(s) != ScopeKind.Lexical) {
+            vc.error("scope $s must be Lexical (only root scope 0 may be Frame)")
+        }
+        val parent = scopes.parentId(s)
+        if (parent !in 0..<s) {
+            vc.error("scope $s has invalid parent scope $parent")
+        }
+    }
+
+    if (fm.entryBlocks.size() != nscopes) {
+        vc.error(
+            "region entryBlocks count (${fm.entryBlocks.size()}) does not match scope count ($nscopes)"
+        )
+        return
+    }
+    if (fm.blockScopes.size() != nblocks) {
+        vc.error(
+            "region blockScopes count (${fm.blockScopes.size()}) does not match block count ($nblocks)"
+        )
+        return
+    }
+    if (fm.regScopes.size() != nregs) {
+        vc.error(
+            "region regScopes count (${fm.regScopes.size()}) does not match register count ($nregs)"
+        )
+        return
+    }
+
+    if (fm.entryBlocks[0] != 0) {
+        vc.error("Frame(0) entry block must be 0, got ${fm.entryBlocks[0]}")
+    }
+    for (bi in 0..<nblocks) {
+        val bs = fm.blockScopes[bi]
+        if (bs !in 0..<nscopes) {
+            vc.error("block[$bi] has out-of-range scope $bs")
+            return
+        }
+    }
+    if (nblocks > 0 && fm.blockScopes[0] != 0) {
+        vc.error("entry block 0 must have scope Frame(0), got ${fm.blockScopes[0]}")
+    }
+
+    val handlerBlocks = HashSet<Int>()
+    for (h in fn.handlers) handlerBlocks.add(h.handlerBlock)
+
+    val entryBlockToScope = HashMap<Int, Int>()
+    for (s in 1..<nscopes) {
+        val eb = fm.entryBlocks[s]
+        if (eb !in 1..<nblocks) {
+            vc.error("lexical scope $s has invalid entry block $eb")
+            continue
+        }
+        val prev = entryBlockToScope[eb]
+        if (prev != null) {
+            vc.error("lexical scopes $prev and $s share entry block $eb")
+        } else {
+            entryBlockToScope[eb] = s
+        }
+        if (fm.blockScopes[eb] != s) {
+            vc.error("entry block $eb of scope $s has block scope ${fm.blockScopes[eb]}")
+        }
+        if (eb in handlerBlocks) {
+            vc.error("handler block $eb cannot be the entry block of lexical scope $s")
+        }
+    }
+
+    for (r in 0..<nregs) {
+        val rs = fm.regScopes[r]
+        if (rs !in 0..<nscopes) {
+            vc.error("register %${fn.regs[r].name} has out-of-range storage scope $rs")
+            continue
+        }
+        if (r < fn.numParams && rs != 0) {
+            vc.error("parameter %${fn.regs[r].name} must have storage scope Frame(0), got $rs")
+        }
+    }
+
+    // Check active storage scope on every instruction use/def and edge defs.
+    val reads = ArrayList<Int>()
+    for (bi in 0..<nblocks) {
+        val b = fn.blocks[bi]
+        val bs = fm.blockScopes[bi]
+        vc.block = b
+        for (ins in b.instrs) {
+            vc.instr = ins
+            if (ins.dst in 0..<nregs && !isTryCall(ins.op)) {
+                val rs = fm.regScopes[ins.dst]
+                if (rs in 0..<nscopes && !scopes.contains(rs, bs)) {
+                    vc.error(
+                        "register %${fn.regs[ins.dst].name} belongs to inactive storage scope $rs in scope $bs"
+                    )
+                }
+            }
+            if (isTryCall(ins.op) && ins.imm in 0..<fn.calls.size()) {
+                val ci = fn.calls[ins.imm]
+                if (ins.dst in 0..<nregs && ci.okBlock in 0..<nblocks) {
+                    val okScope = fm.blockScopes[ci.okBlock]
+                    val rs = fm.regScopes[ins.dst]
+                    if (rs in 0..<nscopes && !scopes.contains(rs, okScope)) {
+                        vc.error(
+                            "try result %${fn.regs[ins.dst].name} belongs to inactive storage scope $rs in ok block scope $okScope"
+                        )
+                    }
+                }
+                val errReg = ci.errReg
+                if (errReg != null && errReg in 0..<nregs && ci.errBlock in 0..<nblocks) {
+                    val errScope = fm.blockScopes[ci.errBlock]
+                    val rs = fm.regScopes[errReg]
+                    if (rs in 0..<nscopes && !scopes.contains(rs, errScope)) {
+                        vc.error(
+                            "try error %${fn.regs[errReg].name} belongs to inactive storage scope $rs in error block scope $errScope"
+                        )
+                    }
+                }
+            }
+            collectReads(fn, ins, reads)
+            for (r in reads) {
+                if (r in 0..<nregs) {
+                    val rs = fm.regScopes[r]
+                    if (rs in 0..<nscopes && !scopes.contains(rs, bs)) {
+                        vc.error(
+                            "register %${fn.regs[r].name} belongs to inactive storage scope $rs in scope $bs"
+                        )
+                    }
+                }
+            }
+        }
+    }
+    vc.block = null
+    vc.instr = null
+    for (hi in 0..<fn.handlers.size()) {
+        val h = fn.handlers[hi]
+        if (h.exReg in 0..<nregs && h.handlerBlock in 0..<nblocks) {
+            val hs = fm.blockScopes[h.handlerBlock]
+            val rs = fm.regScopes[h.exReg]
+            if (rs in 0..<nscopes && !scopes.contains(rs, hs)) {
+                vc.error(
+                    "handler $hi exception register %${fn.regs[h.exReg].name} belongs to inactive storage scope $rs in scope $hs"
+                )
+            }
+        }
+    }
+
+    for (ci in 0..<fn.captures.size()) {
+        if (hasScopedOrByref(meta, vc, fn.captures[ci], 0)) {
+            vc.error(
+                "closure capture $ci cannot have scoped or byref type ${fn.captures[ci].render()}"
+            )
+        }
+    }
+    verifyEdgeTransitions(vc, fn, fnIdx, fm, entryBlockToScope)
+    validateRegionSummary(vc, meta, fn, fm.summary)
+}
+
+private fun verifyEdgeTransitions(
+    vc: VerifyContext, fn: ImgFunction, fnIdx: Int, fm: FnRegionMeta,
+    entryBlockToScope: HashMap<Int, Int>
+) {
+    val scopes = fm.scopes
+    val provided = HashMap<RegionEdgeKey, RegionEdgeTransition>()
+    for (tr in fm.transitions) {
+        val key = tr.key
+        if (provided[key] != null) {
+            vc.error("duplicate region transition for ${tr.key.render()}")
+        } else {
+            provided[key] = tr
+        }
+    }
+
+    val required = HashSet<RegionEdgeKey>()
+    val succ = ArrayList<Int>()
+    val fInfo = vc.fnInfos[fnIdx]
+    for (bi in 0..<fn.blocks.size()) {
+        val b = fn.blocks[bi]
+        val srcScope = fm.blockScopes[bi]
+        collectSuccessors(fn, b, succ)
+        for (si in 0..<succ.size()) {
+            val dst = succ[si]
+            val key = RegionEdgeKey(bi, RegionEdgeKind.Normal, si)
+            required.add(key)
+            val dstScope = fm.blockScopes[dst]
+
+            // Check illegal re-entry / backedge to an active lexical scope entry.
+            val dstEntryScope = entryBlockToScope[dst]
+            if (dstEntryScope != null && scopes.contains(dstEntryScope, srcScope)) {
+                vc.error(
+                    "illegal edge ${key.render()} to entry block $dst of active lexical scope $dstEntryScope"
+                )
+            }
+
+            val expectedOps = computeEdgeOps(scopes, srcScope, dstScope)
+            for (op in expectedOps) {
+                if (op.kind == RegionScopeOpKind.Enter) {
+                    if (fm.entryBlocks[op.scope] != dst) {
+                        vc.error(
+                            "illegal entry into lexical scope ${op.scope} at block $dst (entry is block ${fm.entryBlocks[op.scope]})"
+                        )
+                    }
+                }
+            }
+            checkOneTransition(vc, key, expectedOps, provided)
+        }
+
+        for (hi in 0..<fn.handlers.size()) {
+            val h = fn.handlers[hi]
+            if (bi >= h.startBlock && bi < h.endBlock &&
+                blockHasCatchableFault(vc, fn, fInfo, bi)) {
+                val key = RegionEdgeKey(bi, RegionEdgeKind.Handler, hi)
+                required.add(key)
+                val dstScope = fm.blockScopes[h.handlerBlock]
+                if (!scopes.contains(dstScope, srcScope)) {
+                    vc.error(
+                        "handler $hi unwind edge ${key.render()} targets non-ancestor scope $dstScope from scope $srcScope"
+                    )
+                } else {
+                    val expectedOps = computePopOps(scopes, srcScope, dstScope)
+                    checkOneTransition(vc, key, expectedOps, provided)
+                }
+            }
+        }
+
+        if (!b.instrs.isEmpty()) {
+            val term = b.instrs[b.instrs.size() - 1]
+            if (term.op == Opcode.Ret) {
+                val key = RegionEdgeKey(bi, RegionEdgeKind.Return, 0)
+                required.add(key)
+                checkOneTransition(vc, key, computeExitFrameOps(scopes, srcScope), provided)
+            } else if (term.op == Opcode.RetErr) {
+                val key = RegionEdgeKey(bi, RegionEdgeKind.ErrorReturn, 0)
+                required.add(key)
+                checkOneTransition(vc, key, computeExitFrameOps(scopes, srcScope), provided)
+            }
+        }
+        if (blockHasUncaughtFault(vc, fn, fInfo, bi)) {
+            val key = RegionEdgeKey(bi, RegionEdgeKind.Fault, 0)
+            required.add(key)
+            checkOneTransition(vc, key, computeExitFrameOps(scopes, srcScope), provided)
+        }
+    }
+
+    for (tr in fm.transitions) {
+        if (tr.key !in required) {
+            vc.error("unexpected extra region transition for ${tr.key.render()}")
+        }
+    }
+}
+
+private fun checkOneTransition(
+    vc: VerifyContext, key: RegionEdgeKey, expectedOps: ArrayList<RegionScopeOp>,
+    provided: HashMap<RegionEdgeKey, RegionEdgeTransition>
+) {
+    val tr = provided[key]
+    if (tr == null) {
+        vc.error("missing region transition for ${key.render()}")
+        return
+    }
+    if (tr.ops != expectedOps) {
+        vc.error(
+            "region transition mismatch for ${key.render()}: expected ${renderOps(expectedOps)}, got ${renderOps(tr.ops)}"
+        )
+    }
+}
+
+// `lexical`: the result or destination can carry a lexical borrow. An ordinary managed value may
+// have unknown provenance.
+private fun validateOriginInSummary(
+    vc: VerifyContext, fn: ImgFunction, summary: RegionSummary, origin: Origin, what: String,
+    lexical: Boolean
+) {
+    if (origin.isLocal()) {
+        vc.error("$what contains local origin ${origin.render()}")
+        return
+    }
+    if (origin.isOpaque()) {
+        if (lexical) vc.error("$what contains opaque provenance ${origin.render()}")
+        return
+    }
+    if (origin.isManaged()) return
+    val p = origin.paramIndex()
+    if (p !in 0..<fn.numParams) {
+        vc.error("$what references out-of-range parameter $p")
+        return
+    }
+    val mode = summary.paramModes[p]
+    if (origin.isPlace()) {
+        if (mode == ParamMode.Value || fn.regs[p].type !is IrByrefType) {
+            vc.error("$what place origin ${origin.render()} requires a byref/receiver parameter")
+            return
+        }
+    }
+    if (resolvePathType(vc, fn.regs[p].type, origin.path) == null) {
+        vc.error(
+            "$what has invalid path ${origin.path.render()} on parameter $p (${fn.regs[p].type.render()})"
+        )
+    }
+}
+
+private fun validateRegionSummary(
+    vc: VerifyContext, meta: RegionProgramMeta, fn: ImgFunction, summary: RegionSummary
+) {
+    if (summary.paramModes.size() != fn.numParams) {
+        vc.error(
+            "summary param mode count (${summary.paramModes.size()}) does not match numParams (${fn.numParams})"
+        )
+        return
+    }
+    for (i in 0..<fn.numParams) {
+        val pt = fn.regs[i].type
+        val mode = summary.paramModes[i]
+        when (mode) {
+            ParamMode.Value -> {
+                if (pt is IrByrefType) {
+                    vc.error("parameter $i (${pt.render()}) is byref and cannot have mode 'value'")
+                }
+            }
+            ParamMode.ReadOnlyRef, ParamMode.MutableRef -> {
+                if (pt !is IrByrefType) {
+                    vc.error(
+                        "parameter $i (${pt.render()}) has mode '${mode.text}', expected a byref type"
+                    )
+                }
+            }
+            ParamMode.Receiver -> {
+                if (i != 0) {
+                    vc.error("receiver mode is only valid on parameter 0, got parameter $i")
+                } else if (pt !is IrByrefType && pt !is IrRefType) {
+                    vc.error("receiver parameter 0 (${pt.render()}) must be a byref or ref type")
+                }
+            }
+        }
+    }
+
+    if (summary.declared) {
+        val bounds = summary.bounds
+        if (bounds == null) {
+            vc.error("declared summary is missing result bounds")
+        } else {
+            if (summary.results != bounds.effectiveOrigins()) {
+                vc.error("declared summary results disagree with bounds effective origins")
+            }
+            if (!fn.ret.isVoid() && !hasDependencyComponents(meta, vc, fn.ret, 0) &&
+                !bounds.isEmpty()) {
+                vc.error("non-scoped scalar result cannot declare result bounds")
+            }
+            for (entry in bounds.entries()) {
+                if (fn.ret.isVoid()) {
+                    vc.error("void function cannot declare result bound at ${entry.path.render()}")
+                    continue
+                }
+                if (resolvePathType(vc, fn.ret, entry.path) == null) {
+                    vc.error(
+                        "result bound has invalid path ${entry.path.render()} on return type ${fn.ret.render()}"
+                    )
+                }
+                for (origin in entry.bound.allowed.list()) {
+                    validateOriginInSummary(
+                        vc, fn, summary, origin, "result bound ${entry.path.render()}", true
+                    )
+                }
+            }
+        }
+    } else {
+        if (summary.bounds != null) {
+            vc.error("inferred summary cannot carry result bounds")
+        }
+        for (entry in summary.results.entries()) {
+            if (fn.ret.isVoid()) {
+                vc.error(
+                    "void function cannot have inferred result entry at ${entry.path.render()}"
+                )
+                continue
+            }
+            if (resolvePathType(vc, fn.ret, entry.path) == null) {
+                vc.error(
+                    "inferred result has invalid path ${entry.path.render()} on return type ${fn.ret.render()}"
+                )
+            }
+            for (origin in entry.origins.list()) {
+                validateOriginInSummary(
+                    vc, fn, summary, origin, "result ${entry.path.render()}",
+                    hasScopedOrByref(meta, vc, resolvePathType(vc, fn.ret, entry.path) ?: fn.ret, 0)
+                )
+            }
+        }
+    }
+
+    for (req in summary.requirements) {
+        val src = req.source
+        if (src.kind == EndpointKind.Place) {
+            val srcPlace = src.place
+            if (srcPlace == null || src.origin != null) {
+                vc.error("malformed requirement source endpoint ${src.render()}")
+            } else if (!srcPlace.isParameter() ||
+                !paramExposesPlace(fn, summary, srcPlace.paramIndex())) {
+                vc.error(
+                    "requirement source ${src.render()} must be a caller-visible byref parameter place"
+                )
+            } else if (resolvePathType(vc, fn.regs[srcPlace.paramIndex()].type, srcPlace.path) ==
+                null) {
+                vc.error("requirement source ${src.render()} has invalid path")
+            }
+        } else {
+            val srcOrigin = src.origin
+            if (srcOrigin == null || src.place != null) {
+                vc.error("malformed requirement source endpoint ${src.render()}")
+            } else {
+                validateOriginInSummary(vc, fn, summary, srcOrigin, "requirement source", true)
+            }
+        }
+
+        val dst = req.destination
+        val dstPlace = dst.place
+        if (dst.kind != EndpointKind.Place || dstPlace == null || dst.origin != null) {
+            vc.error("requirement destination ${dst.render()} must be a well-formed place endpoint")
+        } else if (!dstPlace.isParameter()) {
+            vc.error(
+                "requirement destination ${dst.render()} must be a caller-visible parameter place"
+            )
+        } else if (!paramWritablePlace(fn, summary, dstPlace.paramIndex())) {
+            vc.error(
+                "requirement destination ${dst.render()} requires a writable byref/receiver parameter"
+            )
+        } else if (resolvePathType(vc, fn.regs[dstPlace.paramIndex()].type, dstPlace.path) ==
+            null) {
+            vc.error("requirement destination ${dst.render()} has invalid path")
+        }
+    }
+
+    for (w in summary.writes.entries()) {
+        val dest = w.destination
+        if (!dest.isParameter()) {
+            vc.error("write destination ${dest.render()} must be a parameter place")
+            continue
+        }
+        val p = dest.paramIndex()
+        if (p !in 0..<fn.numParams || fn.regs[p].type !is IrByrefType) {
+            vc.error("write destination ${dest.render()} requires a byref parameter")
+            continue
+        }
+        val mode = summary.paramModes[p]
+        if (!isWritableRefMode(mode)) {
+            vc.error(
+                "write destination ${dest.render()} targets non-writable parameter $p (mode '${mode.text}')"
+            )
+            continue
+        }
+        if (resolvePathType(vc, fn.regs[p].type, dest.path) == null) {
+            vc.error(
+                "write destination ${dest.render()} has invalid path on parameter $p (${fn.regs[p].type.render()})"
+            )
+        }
+        val destType = resolvePathType(vc, fn.regs[p].type, dest.path) ?: fn.regs[p].type
+        // The byref itself is how the destination is reached, not what is stored there.
+        val stored = if (destType is IrByrefType) destType.elem else destType
+        for (origin in w.origins.list()) {
+            validateOriginInSummary(
+                vc, fn, summary, origin, "write ${dest.render()}", hasScopedOrByref(meta, vc, stored, 0)
+            )
+        }
+    }
+}
+
+// ---- Abstract state for forward worklist dataflow -------------------------
+
+private class RegFlowState(
+    val value: ValueState, val aliases: AliasSet, val readOnly: Boolean, val ownerOrigins: OriginSet
+) {
+    fun join(other: RegFlowState): RegFlowState {
+        // Joining is idempotent, and most registers agree on both edges.
+        if (this == other) return this
+        return RegFlowState(
+            value.join(other.value), aliases.union(other.aliases), readOnly || other.readOnly,
+            ownerOrigins.union(other.ownerOrigins)
+        )
+    }
+
+    operator fun equals(other: RegFlowState): Boolean =
+        this === other || value == other.value && aliases == other.aliases && readOnly == other.readOnly &&
+            ownerOrigins == other.ownerOrigins
+
+    override fun hashCode(): ULong {
+        var h = value.hashCode() * 31uL + aliases.hashCode()
+        h = h * 31uL + if (readOnly) 3uL else 5uL
+        return h * 31uL + ownerOrigins.hashCode()
+    }
+}
+
+// The two commonest states are immutable and shared, to keep the dataflow from allocating them per
+// instruction.
+private val sharedEmptyRegFlowState =
+    RegFlowState(ValueState.empty(), AliasSet.known(PlaceSet.empty()), false, OriginSet.empty())
+private val sharedIndependentRegFlowState = RegFlowState(
+    ValueState.independent(), AliasSet.known(PlaceSet.empty()), false, OriginSet.empty()
+)
+
+private val managedRegFlowState =
+    rootState(OriginSet.one(Origin.managed()), OriginSet.one(Origin.managed()))
+
+private fun emptyRegFlowState(): RegFlowState = sharedEmptyRegFlowState
+
+private fun independentRegFlowState(): RegFlowState = sharedIndependentRegFlowState
+
+// A whole value that depends on `origins`, owned by `owners`, with no ref aliases.
+private fun rootState(origins: OriginSet, owners: OriginSet): RegFlowState = RegFlowState(
+    ValueState.of(
+        ComponentOrigins.single(RegionPath.root(), origins),
+        ValidityMap.empty().initialize(RegionPath.root())
+    ), AliasSet.known(PlaceSet.empty()), false, owners
+)
+
+// The state of a value of type `t` read from somewhere the analysis does not track.
+private fun loadedState(meta: RegionProgramMeta, vc: VerifyContext, t: IrType): RegFlowState {
+    if (!hasDependencyComponents(meta, vc, t, 0)) return independentRegFlowState()
+    val opaque = OriginSet.one(Origin.opaque())
+    return rootState(opaque, if (regIsRef(t)) opaque else OriginSet.empty())
+}
+
+private class FlowState(
+    val regs: ArrayList<RegFlowState>, var storage: RegionState, var writes: WriteMap
+) {
+    fun copy(): FlowState {
+        val rs = ArrayList<RegFlowState>()
+        rs.addAll(regs)
+        return FlowState(rs, storage, writes)
+    }
+
+    // Joins `other` into this state; true if that changed it.
+    fun joinFrom(other: FlowState): Boolean {
+        var changed = false
+        for (i in 0..<regs.size()) {
+            val old = regs[i]
+            val joined = old.join(other.regs[i])
+            if (joined != old) {
+                regs[i] = joined
+                changed = true
+            }
+        }
+        val nextStorage = storage.join(other.storage)
+        if (nextStorage != storage) {
+            storage = nextStorage
+            changed = true
+        }
+        val nextWrites = writes.weakJoin(other.writes)
+        if (nextWrites != writes) {
+            writes = nextWrites
+            changed = true
+        }
+        return changed
+    }
+
+    operator fun equals(other: FlowState): Boolean {
+        if (storage != other.storage || writes != other.writes) return false
+        if (regs.size() != other.regs.size()) return false
+        for (i in 0..<regs.size()) if (regs[i] != other.regs[i]) return false
+        return true
+    }
+
+    override fun hashCode(): ULong {
+        var h = storage.hashCode() * 31uL + writes.hashCode()
+        for (r in regs) h = h * 31uL + r.hashCode()
+        return h
+    }
+}
+
+// ---- Forward dataflow & summary checking ----------------------------------
+
+private class FnDataflowCtx(
+    val vc: VerifyContext, val meta: RegionProgramMeta, val fn: ImgFunction, val fnIdx: Int,
+    val fInfo: ImageFnInfo, val fm: FnRegionMeta, val relations: RegionRelations,
+    val isRecursive: Boolean
+) {
+    var derivedResults: ComponentOrigins = ComponentOrigins.empty()
+    var hasNormalReturn = false
+    var derivedWrites: WriteMap = WriteMap.empty()
+    val reported = HashSet<String>()
+
+    fun reportOnce(msg: String) {
+        val b = vc.block
+        val ins = vc.instr
+        val key =
+            (if (b != null) b.label else "") + "|" + (if (ins != null) ins.info.name else "") +
+                "|" + msg
+        if (reported.add(key)) vc.error(msg)
+    }
+
+    // Updates `st.regs` in place: pass a `copy()` of a state that another edge still needs.
+    fun setReg(st: FlowState, r: Int, next: RegFlowState): FlowState {
+        val regs = st.regs
+        regs[r] = next
+        var storage = st.storage
+        val t = fn.regs[r].type
+        if (t is IrStructType) {
+            storage = storage.bind(RegionPlace.localRoot(fm.regScopes[r], r), next.value)
+        }
+        return FlowState(regs, storage, st.writes)
+    }
+
+    fun applyPop(st: FlowState, scope: Int): FlowState {
+        val scopes = fm.scopes
+        val nextStorage = st.storage.popScope(scope, scopes)
+        val nextRegs = ArrayList<RegFlowState>()
+        for (r in 0..<fn.regs.size()) {
+            var v = st.regs[r].value
+            var owners = st.regs[r].ownerOrigins
+            val rs = fm.regScopes[r]
+            val slotPopped = rs in 0..<scopes.size() && scopes.contains(scope, rs)
+            if (slotPopped) {
+                v = v.poisonAll()
+                if (!owners.isEmpty()) owners = OriginSet.one(Origin.opaque())
+            }
+            v = v.poisonDependentOn(scope, scopes)
+            for (o in owners.list()) {
+                if (o.isLocal() && scopes.contains(scope, o.scopeIndex())) {
+                    owners = OriginSet.one(Origin.opaque())
+                    break
+                }
+            }
+            val old = st.regs[r]
+            nextRegs.add(
+                if (v === old.value && owners === old.ownerOrigins) old
+                else RegFlowState(v, old.aliases, old.readOnly, owners)
+            )
+        }
+        return FlowState(nextRegs, nextStorage, st.writes)
+    }
+
+    // Joins the writes visible to the caller on a frame exit. Leaving scopes changes no write, so
+    // the state is not popped first.
+    fun recordExit(st: FlowState) {
+        if (st.writes.isEmpty()) return
+        derivedWrites = derivedWrites.weakJoin(st.writes.callerVisible())
+    }
+
+    // Whether a call can add caller-visible writes even when it faults.
+    fun calleeWrites(ins: ImgInstr): Boolean {
+        if (plainCall(ins.op) != Opcode.Call || ins.imm !in 0..<fn.calls.size()) return false
+        val callee = fInfo.callCalleeIndices[ins.imm]
+        if (callee !in 0..<meta.fnMeta.size()) return false
+        val cm = meta.fnMeta[callee]
+        return cm != null && !cm.summary.writes.isEmpty()
+    }
+
+    fun applyOps(st: FlowState, ops: List<RegionScopeOp>): FlowState {
+        var cur = st
+        for (op in ops) {
+            if (op.kind == RegionScopeOpKind.Exit) cur = applyPop(cur, op.scope)
+        }
+        return cur
+    }
+
+    fun checkReadable(st: FlowState, r: Int, role: String) {
+        if (r !in 0..<fn.regs.size()) return
+        val valState = st.regs[r].value
+        if (!isReadableComponent(valState, RegionPath.root())) {
+            val status = if (valState.validity.get(RegionPath.root()).poisoned ||
+                hasPoisonedDescendant(valState)) {
+                "poisoned"
+            } else {
+                "uninitialized"
+            }
+            reportOnce("$role %${fn.regs[r].name} may be $status when read")
+        }
+    }
+
+    fun hasPoisonedDescendant(v: ValueState): Boolean {
+        for (entry in v.validity.entries()) if (entry.validity.poisoned) return true
+        return false
+    }
+
+    fun readThroughByref(st: FlowState, ptrReg: Int, resultType: IrType): RegFlowState {
+        val ptr = st.regs[ptrReg]
+        if (ptr.aliases.isUnknown()) {
+            val hasDep = hasDependencyComponents(meta, vc, resultType, 0)
+            val origins =
+                if (hasDep)
+                    ComponentOrigins.single(RegionPath.root(), OriginSet.one(Origin.opaque()))
+                else ComponentOrigins.empty()
+            val owners =
+                if (regIsRef(resultType)) OriginSet.one(Origin.opaque()) else OriginSet.empty()
+            return RegFlowState(
+                ValueState.of(origins, ValidityMap.empty().initialize(RegionPath.root())),
+                AliasSet.known(PlaceSet.empty()), false, owners
+            )
+        }
+        val targets = ptr.aliases.targets().list()
+        if (targets.isEmpty()) {
+            reportOnce("read through byref %${fn.regs[ptrReg].name} with no known target")
+            return emptyRegFlowState()
+        }
+        var joined: ValueState? = null
+        for (target in targets) {
+            val root = target.rootPlace()
+            val slot = st.storage.lookup(root)
+            if (slot == null || !isReadableComponent(slot, target.path)) {
+                reportOnce(
+                    "read through alias %${fn.regs[ptrReg].name} of invalid or poisoned place ${target.render()}"
+                )
+            }
+            val subOrigins =
+                if (slot != null) readSubComponents(slot.origins, target.path)
+                else ComponentOrigins.empty()
+            var valMap = ValidityMap.empty().initialize(RegionPath.root())
+            if (slot != null) {
+                for (entry in slot.validity.entries()) {
+                    val rel = entry.path.relativeTo(target.path)
+                    if (rel != null) valMap = valMap.set(rel, entry.validity)
+                }
+            }
+            val sub = ValueState.of(subOrigins, valMap)
+            joined = if (joined == null) sub else joined.join(sub)
+        }
+        val resVal = joined ?: ValueState.independent()
+        val finalVal = if (resVal.validity.isEmpty()) {
+            ValueState.of(resVal.origins, ValidityMap.empty().initialize(RegionPath.root()))
+        } else resVal
+        val owners = if (regIsRef(resultType)) {
+            val all = finalVal.origins.allOrigins()
+            if (all.isEmpty()) OriginSet.empty() else all
+        } else OriginSet.empty()
+        return RegFlowState(finalVal, AliasSet.known(PlaceSet.empty()), false, owners)
+    }
+
+    fun writeThroughByref(st: FlowState, ptrReg: Int, valReg: Int): FlowState {
+        val ptr = st.regs[ptrReg]
+        val rhs = st.regs[valReg]
+        if (ptr.readOnly) {
+            reportOnce("cannot store through read-only ref %${fn.regs[ptrReg].name}")
+        }
+        val rhsOrigins = rhs.value.origins.allOrigins()
+        // A managed value keeps its object alive wherever it goes; only a value that can carry a
+        // lexical borrow has to outlive the storage.
+        if (hasScopedOrByref(meta, vc, fn.regs[valReg].type, 0)) {
+            for (e in checkStoreThrough(ptr.aliases, rhsOrigins, relations)) reportOnce(e)
+        }
+
+        if (ptr.aliases.isUnknown()) {
+            return invalidateOwnersOnAliasingWrite(st, fn.regs[valReg].type)
+        }
+        val targets = ptr.aliases.targets().list()
+        var storage = st.storage
+        var writes = st.writes
+        var regs = st.regs
+
+        if (targets.size() == 1) {
+            val target = targets[0]
+            val root = target.rootPlace()
+            val curSlot = storage.lookup(root) ?: ValueState.empty()
+            val nextSlot = if (target.path.isEmpty()) {
+                val rhsEntries = rhs.value.origins.entries()
+                if (rhsEntries.isEmpty()) ValueState.independent()
+                else curSlot.overwriteComponents(rhs.value.origins)
+            } else {
+                // Replace the entire target subtree: remove all entries at or below
+                // target.path, and if RHS is sparse (no root entry), install an explicit
+                // empty default at target.path so ancestor/old sibling origins cannot leak.
+                val kept = ArrayList<ComponentOriginEntry>()
+                for (entry in curSlot.origins.entries()) {
+                    if (!target.path.isPrefixOf(entry.path)) kept.add(entry)
+                }
+                val rhsEntries = rhs.value.origins.entries()
+                var nextValidity =
+                    curSlot.validity.removeSubtree(target.path).initialize(target.path)
+                if (rhsEntries.isEmpty()) {
+                    kept.add(ComponentOriginEntry(target.path, OriginSet.empty()))
+                } else {
+                    var hasRhsRoot = false
+                    for (entry in rhsEntries) {
+                        if (entry.path.isEmpty()) hasRhsRoot = true
+                    }
+                    if (!hasRhsRoot) kept.add(ComponentOriginEntry(target.path, OriginSet.empty()))
+                    for (entry in rhsEntries) {
+                        val destPath = target.path.append(entry.path)
+                        kept.add(ComponentOriginEntry(destPath, entry.origins))
+                        nextValidity = nextValidity.initialize(destPath)
+                    }
+                }
+                ValueState.of(ComponentOrigins.of(kept), nextValidity)
+            }
+            storage = storage.bind(root, nextSlot)
+            if (root.isLocal()) {
+                val slotReg = root.slotIndex()
+                if (slotReg in 0..<regs.size()) {
+                    if (regs === st.regs) regs = st.copy().regs
+                    regs[slotReg] = RegFlowState(
+                        nextSlot, regs[slotReg].aliases, regs[slotReg].readOnly,
+                        regs[slotReg].ownerOrigins
+                    )
+                }
+            }
+            if (target.isParameter()) {
+                writes = writes.recordReplacement(target, rhs.value.origins)
+            }
+        } else {
+            for (target in targets) {
+                val root = target.rootPlace()
+                val curSlot = storage.lookup(root) ?: ValueState.empty()
+                val rhsEntries = rhs.value.origins.entries()
+                var nextOrigins = curSlot.origins
+                if (rhsEntries.isEmpty()) {
+                    nextOrigins =
+                        nextOrigins.join(ComponentOrigins.single(target.path, OriginSet.empty()))
+                } else {
+                    for (entry in rhsEntries) {
+                        nextOrigins = nextOrigins.join(
+                            ComponentOrigins.single(target.path.append(entry.path), entry.origins)
+                        )
+                    }
+                }
+                // Weak update preserves any existing poison.
+                val nextSlot = ValueState.of(nextOrigins, curSlot.validity)
+                storage = storage.bind(root, nextSlot)
+                if (root.isLocal()) {
+                    val slotReg = root.slotIndex()
+                    if (slotReg in 0..<regs.size()) {
+                        if (regs === st.regs) regs = st.copy().regs
+                        regs[slotReg] = RegFlowState(
+                            nextSlot, regs[slotReg].aliases, regs[slotReg].readOnly,
+                            regs[slotReg].ownerOrigins
+                        )
+                    }
+                }
+                if (target.isParameter()) {
+                    // Preserve component paths canonically matching unique-target stores.
+                    if (rhsEntries.isEmpty()) {
+                        writes = writes.recordWeak(target, OriginSet.empty())
+                    } else {
+                        for (entry in rhsEntries) {
+                            writes = writes.recordWeak(target.project(entry.path), entry.origins)
+                        }
+                    }
+                }
+            }
+        }
+        return FlowState(regs, storage, writes)
+    }
+
+    // Storing a reference-bearing value into mutable heap storage, or invoking an
+    // opaque/aliasing call, invalidates tracked owner provenance that may alias.
+    fun invalidateOwnersOnAliasingWrite(st: FlowState, storedType: IrType): FlowState {
+        if (!hasDependencyComponents(meta, vc, storedType, 0)) return st
+        return invalidateAllTrackedOwners(st)
+    }
+
+    fun invalidateAllTrackedOwners(st: FlowState): FlowState {
+        val opaque = OriginSet.one(Origin.opaque())
+        var copied: ArrayList<RegFlowState>? = null
+        for (r in 0..<st.regs.size()) {
+            val rs = st.regs[r]
+            if (!rs.ownerOrigins.isEmpty() && rs.ownerOrigins != opaque) {
+                var nextVal = rs.value
+                if (regIsRef(fn.regs[r].type) &&
+                    rs.ownerOrigins != OriginSet.one(Origin.managed())) {
+                    nextVal = ValueState.of(
+                        ComponentOrigins.single(RegionPath.root(), opaque), rs.value.validity
+                    )
+                }
+                val regs = copied ?: st.copy().regs
+                regs[r] = RegFlowState(nextVal, rs.aliases, rs.readOnly, opaque)
+                copied = regs
+            }
+        }
+        val regs = copied ?: return st
+        return FlowState(regs, st.storage, st.writes)
+    }
+
+    // Returns (instantiated results, updated state with callee writes weakly applied, ok).
+    // Every choice of one concrete target per ref argument; an unknown one stands for an opaque
+    // value. Null, and reported, when a ref argument has no target at all.
+    private fun actualCombinations(
+        st: FlowState, ci: ImgCall, callee: ImgFunction, cSum: RegionSummary, unknownParams: BitSet
+    ): ArrayList<ArrayList<ActualArgument>>? {
+        val combinations = ArrayList<ArrayList<ActualArgument>>()
+        combinations.add(ArrayList<ActualArgument>())
+        for (i in 0..<ci.args.size()) {
+            val argReg = ci.args[i]
+            val argSt = st.regs[argReg]
+            val mode = cSum.paramModes[i]
+            val isByrefParam = callee.regs[i].type is IrByrefType
+            if (mode == ParamMode.Value || mode == ParamMode.Receiver && !isByrefParam) {
+                for (combo in combinations) combo.add(ActualArgument.value(argSt.value.origins))
+            } else if (i in unknownParams) {
+                val opaque = OriginSet.one(Origin.opaque())
+                for (combo in combinations) {
+                    combo.add(
+                        ActualArgument.value(ComponentOrigins.single(RegionPath.root(), opaque))
+                    )
+                }
+            } else {
+                val targets = argSt.aliases.targets().list()
+                if (targets.isEmpty()) {
+                    reportOnce(
+                        "call to '${callee.name}': ref argument %${fn.regs[argReg].name} has no known target"
+                    )
+                    return null
+                }
+                val nextCombos = ArrayList<ArrayList<ActualArgument>>()
+                for (combo in combinations) {
+                    for (t in targets) {
+                        val copy = ArrayList<ActualArgument>()
+                        copy.addAll(combo)
+                        val slot = st.storage.lookup(t.rootPlace())
+                        val contents =
+                            if (slot != null) readSubComponents(slot.origins, t.path)
+                            else ComponentOrigins.empty()
+                        copy.add(ActualArgument.reference(t, contents))
+                        nextCombos.add(copy)
+                    }
+                }
+                combinations.clear()
+                combinations.addAll(nextCombos)
+            }
+        }
+        return combinations
+    }
+
+    fun checkAndApplyCall(st: FlowState, ins: ImgInstr, forFaultOutcome: Boolean): CallOutcome {
+        val ci = fn.calls[ins.imm]
+        val op = plainCall(ins.op)
+
+        if (op == Opcode.CallIface || op == Opcode.ClosureCall || op == Opcode.CallT) {
+            if (!forFaultOutcome) {
+                for (arg in ci.args) {
+                    if (arg in 0..<fn.regs.size() &&
+                        hasScopedOrByref(meta, vc, fn.regs[arg].type, 0)) {
+                        reportOnce(
+                            "scoped/byref capability cannot cross indirect call '${ins.info.name}'"
+                        )
+                    }
+                }
+                if (ins.dst != kImgNoReg && ins.dst in 0..<fn.regs.size() &&
+                    hasScopedOrByref(meta, vc, fn.regs[ins.dst].type, 0)) {
+                    reportOnce("scoped/byref result cannot cross indirect call '${ins.info.name}'")
+                }
+            }
+            val resultState = if (ins.dst != kImgNoReg && ins.dst in 0..<fn.regs.size()) {
+                val dt = fn.regs[ins.dst].type
+                loadedState(meta, vc, dt)
+            } else {
+                independentRegFlowState()
+            }
+            return CallOutcome(resultState, invalidateAllTrackedOwners(st))
+        }
+
+        // Direct call.
+        val calleeIdx = fInfo.callCalleeIndices[ins.imm]
+        if (calleeIdx !in 0..<vc.img.functions.size())
+            return CallOutcome(independentRegFlowState(), st)
+        val callee = vc.img.functions[calleeIdx]
+        val calleeMeta = meta.fnMeta[calleeIdx]
+
+        if (calleeMeta == null) {
+            var needsMeta = callee.ret is IrByrefType || hasScopedOrByref(meta, vc, callee.ret, 0)
+            if (!needsMeta) {
+                for (p in 0..<callee.numParams) {
+                    if (p < callee.regs.size() &&
+                        hasScopedOrByref(meta, vc, callee.regs[p].type, 0)) {
+                        needsMeta = true
+                        break
+                    }
+                }
+            }
+            if (!needsMeta) {
+                for (arg in ci.args) {
+                    if (arg in 0..<fn.regs.size() &&
+                        hasScopedOrByref(meta, vc, fn.regs[arg].type, 0)) {
+                        needsMeta = true
+                        break
+                    }
+                }
+            }
+            if (needsMeta && !forFaultOutcome) {
+                reportOnce("call to '${callee.name}' requires region metadata on callee")
+            }
+            val res = if (ins.dst != kImgNoReg && ins.dst in 0..<fn.regs.size()) {
+                val dt = fn.regs[ins.dst].type
+                loadedState(meta, vc, dt)
+            } else {
+                independentRegFlowState()
+            }
+            return CallOutcome(res, invalidateAllTrackedOwners(st))
+        }
+
+        val cSum = calleeMeta.summary
+        if (cSum.paramModes.size() != ci.args.size()) {
+            reportOnce("call to '${callee.name}' argument count does not match summary")
+            return CallOutcome(independentRegFlowState(), st)
+        }
+
+        // Build effective summary modes for `instantiateSummary` (non-byref Receiver acts as Value).
+        val effModes = ArrayList<ParamMode>()
+        val actuals = ArrayList<ActualArgument>()
+        var hasUnknownRefActual = false
+        for (i in 0..<ci.args.size()) {
+            val argReg = ci.args[i]
+            val argSt = st.regs[argReg]
+            val mode = cSum.paramModes[i]
+            val isByrefParam = callee.regs[i].type is IrByrefType
+            if (mode == ParamMode.Value || mode == ParamMode.Receiver && !isByrefParam) {
+                effModes.add(ParamMode.Value)
+                actuals.add(ActualArgument.value(argSt.value.origins))
+            } else {
+                effModes.add(mode)
+                if (!forFaultOutcome && isWritableRefMode(mode) && argSt.readOnly) {
+                    reportOnce(
+                        "cannot pass read-only ref %${fn.regs[argReg].name} as '${mode.text}' argument $i to '${callee.name}'"
+                    )
+                }
+                if (argSt.aliases.isUnknown()) {
+                    hasUnknownRefActual = true
+                    // Unbounded heap target: pass a synthetic check via unknownAlias below.
+                    actuals.add(ActualArgument.value(ComponentOrigins.empty()))
+                } else {
+                    val targets = argSt.aliases.targets().list()
+                    if (targets.size() == 1) {
+                        val p = targets[0]
+                        val slot = st.storage.lookup(p.rootPlace())
+                        val contents =
+                            if (slot != null) readSubComponents(slot.origins, p.path)
+                            else ComponentOrigins.empty()
+                        actuals.add(ActualArgument.reference(p, contents))
+                    } else if (targets.size() > 1) {
+                        // Multiple possible alias targets: check every combination below.
+                        hasUnknownRefActual = true
+                        actuals.add(ActualArgument.reference(targets[0], ComponentOrigins.empty()))
+                    } else {
+                        hasUnknownRefActual = true
+                        actuals.add(
+                            ActualArgument.reference(
+                                RegionPlace.localRoot(0, 0), ComponentOrigins.empty()
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
+        // Handle multi-alias / unknown-alias byref actuals conservatively without
+        // dropping obligations or writes to known destinations.
+        var combinedResults = ComponentOrigins.empty()
+        var combinedWrites = WriteMap.empty()
+        val unknownParams = BitSet(ci.args.size())
+        for (i in 0..<ci.args.size()) {
+            val argReg = ci.args[i]
+            val argSt = st.regs[argReg]
+            val mode = cSum.paramModes[i]
+            val isByrefParam = callee.regs[i].type is IrByrefType
+            if (mode != ParamMode.Value && !(mode == ParamMode.Receiver && !isByrefParam) &&
+                argSt.aliases.isUnknown()) {
+                unknownParams.set(i)
+            }
+        }
+        if (!hasUnknownRefActual) {
+            val effSummary = RegionSummary.inferredWithRequirements(
+                effModes, cSum.effectiveResults(), cSum.writes, cSum.requirements
+            )
+            val inst = instantiateSummary(effSummary, actuals)
+            if (!forFaultOutcome) {
+                for (v in inst.violations(relations)) reportOnce("call to '${callee.name}': $v")
+            }
+            combinedResults = inst.results
+            combinedWrites = inst.writes
+        } else if (unknownParams.isEmpty()) {
+            // Check Cartesian product over all concrete targets.
+            val combinations = actualCombinations(st, ci, callee, cSum, unknownParams)
+                ?: return CallOutcome(independentRegFlowState(), st)
+            val effSummary = RegionSummary.inferredWithRequirements(
+                effModes, cSum.effectiveResults(), cSum.writes, cSum.requirements
+            )
+            for (combo in combinations) {
+                val inst = instantiateSummary(effSummary, combo)
+                if (!forFaultOutcome) {
+                    for (v in inst.violations(relations)) reportOnce("call to '${callee.name}': $v")
+                }
+                combinedResults = combinedResults.join(inst.results)
+                combinedWrites = combinedWrites.weakJoin(inst.writes)
+            }
+        } else {
+            // One or more byref arguments have unknown (unbounded) aliases:
+            // - reject lifetime-bearing writes targeting an unknown alias (scalar writes are allowed);
+            // - still substitute and check requirements & writes for all known destinations!
+            if (!forFaultOutcome) {
+                for (i in 0..<ci.args.size()) {
+                    if (i !in unknownParams) continue
+                    for (w in cSum.writes.entries()) {
+                        if (w.destination.paramIndex() == i && !w.origins.isEmpty() &&
+                            writesLexicalValue(meta, vc, callee, w)) {
+                            reportOnce(
+                                "call to '${callee.name}': unbounded write through alias %${fn.regs[ci.args[i]].name}"
+                            )
+                        }
+                    }
+                }
+            }
+            val combinations = actualCombinations(st, ci, callee, cSum, unknownParams)
+                ?: return CallOutcome(independentRegFlowState(), st)
+            // Filter writes and requirements involving unknown aliases separately so known
+            // destinations remain fully checked and applied.
+            val knownWritesEntries = ArrayList<WriteEntry>()
+            for (w in cSum.writes.entries()) {
+                if (w.destination.paramIndex() !in unknownParams) knownWritesEntries.add(w)
+            }
+            val knownReqs = ArrayList<OutlivesRequirement>()
+            for (req in cSum.requirements) {
+                val srcP = req.source.place
+                val srcO = req.source.origin
+                val dstP = req.destination.place
+                val mentionsUnknown =
+                    srcP != null && srcP.paramIndex() in unknownParams ||
+                        srcO != null && (srcO.isPlace() || srcO.isInput()) &&
+                            srcO.paramIndex() in unknownParams ||
+                        dstP != null && dstP.paramIndex() in unknownParams
+                if (mentionsUnknown) {
+                    if (!forFaultOutcome) {
+                        reportOnce(
+                            "call to '${callee.name}': cannot prove ${req.render()} involving unbounded alias"
+                        )
+                    }
+                } else {
+                    knownReqs.add(req)
+                }
+            }
+            for (combo in combinations) {
+                // Substitute known writes directly (replacing place(u) origins with opaque).
+                val subErrs = ArrayList<String>()
+                var comboWrites = WriteMap.empty()
+                for (w in knownWritesEntries) {
+                    val dest = substitutePlace(w.destination, combo, subErrs)
+                    if (dest != null) {
+                        val origOut = ArrayList<Origin>()
+                        for (o in w.origins.list()) {
+                            if (o.isPlace() && o.paramIndex() in unknownParams) {
+                                origOut.add(Origin.opaque())
+                            } else {
+                                for (so in substituteOrigin(o, combo, subErrs).list())
+                                    origOut.add(so)
+                            }
+                        }
+                        comboWrites = comboWrites.recordWeak(dest, OriginSet.of(origOut))
+                    }
+                }
+                val obligations = instantiateRequirements(knownReqs, combo, subErrs)
+                if (!forFaultOutcome) {
+                    for (e in subErrs) reportOnce("call to '${callee.name}': $e")
+                    for (ob in relations.unmet(obligations))
+                        reportOnce("call to '${callee.name}': unmet ${ob.render()}")
+                }
+                combinedWrites = combinedWrites.weakJoin(comboWrites)
+            }
+            // Substitute results conservatively: any origin referencing an unknown alias becomes opaque.
+            val resErrs = ArrayList<String>()
+            val firstCombo = combinations[0]
+            val resEntries = ArrayList<ComponentOriginEntry>()
+            for (re in cSum.effectiveResults().entries()) {
+                val origOut = ArrayList<Origin>()
+                for (o in re.origins.list()) {
+                    if ((o.isPlace() || o.isInput()) && o.paramIndex() in unknownParams) {
+                        origOut.add(Origin.opaque())
+                    } else {
+                        for (so in substituteOrigin(o, firstCombo, resErrs).list()) origOut.add(so)
+                    }
+                }
+                resEntries.add(ComponentOriginEntry(re.path, OriginSet.of(origOut)))
+            }
+            combinedResults = ComponentOrigins.of(resEntries)
+        }
+
+        // Weakly apply callee writes into storage, caller-visible writes, and synced local regs.
+        var storage = st.storage
+        var writes = st.writes.weakJoin(combinedWrites.callerVisible())
+        // Shared with `st` until a write reaches one of the registers.
+        var regs = st.regs
+        for (entry in combinedWrites.entries()) {
+            val dest = entry.destination
+            val root = dest.rootPlace()
+            val curSlot = storage.lookup(root) ?: ValueState.empty()
+            val nextOrigins =
+                curSlot.origins.join(ComponentOrigins.single(dest.path, entry.origins))
+            val nextSlot = ValueState.of(nextOrigins, curSlot.validity)
+            storage = storage.bind(root, nextSlot)
+            if (root.isLocal()) {
+                val slotReg = root.slotIndex()
+                if (slotReg in 0..<regs.size()) {
+                    if (regs === st.regs) regs = st.copy().regs
+                    regs[slotReg] = RegFlowState(
+                        nextSlot, regs[slotReg].aliases, regs[slotReg].readOnly,
+                        regs[slotReg].ownerOrigins
+                    )
+                }
+            }
+        }
+        val nextState = FlowState(regs, storage, writes)
+
+        // Build result state.
+        var resAliases = AliasSet.known(PlaceSet.empty())
+        var resReadOnly = false
+        var resOrigins = combinedResults
+        var resOwners = OriginSet.empty()
+        if (ins.dst != kImgNoReg && ins.dst in 0..<fn.regs.size()) {
+            val dt = fn.regs[ins.dst].type
+            if (dt is IrByrefType) {
+                val rootOrigins = combinedResults.originsAt(RegionPath.root())
+                val places = ArrayList<RegionPlace>()
+                var anyUnknown = false
+                for (o in rootOrigins.list()) {
+                    if (o.isPlace()) {
+                        places.add(RegionPlace.parameter(o.index, o.path))
+                    } else if (o.isLocal()) {
+                        places.add(RegionPlace.local(o.scope, o.index, o.path))
+                    } else {
+                        anyUnknown = true
+                    }
+                }
+                resAliases =
+                    if (anyUnknown || places.isEmpty()) AliasSet.unknownAlias()
+                    else AliasSet.known(PlaceSet.of(places))
+                // If any returned place origin may come from a read-only ref actual OR a
+                // ReadOnlyRef callee parameter, propagate read-only onto the returned byref.
+                val rawRes = cSum.effectiveResults().originsAt(RegionPath.root())
+                for (i in 0..<ci.args.size()) {
+                    if (st.regs[ci.args[i]].readOnly ||
+                        cSum.paramModes[i] == ParamMode.ReadOnlyRef) {
+                        for (o in rawRes.list()) {
+                            if (o.isPlace() && o.paramIndex() == i) resReadOnly = true
+                        }
+                    }
+                }
+            } else if (!hasDependencyComponents(meta, vc, dt, 0)) {
+                resOrigins = ComponentOrigins.empty()
+            } else if (regIsRef(dt)) {
+                resOwners = combinedResults.allOrigins()
+            }
+        }
+        val resState = RegFlowState(
+            ValueState.of(resOrigins, ValidityMap.empty().initialize(RegionPath.root())),
+            resAliases, resReadOnly, resOwners
+        )
+        return CallOutcome(resState, nextState)
+    }
+
+    fun transferInstr(st: FlowState, ins: ImgInstr): FlowState {
+        val op = ins.op
+        when (op) {
+            Opcode.Default -> {
+                if (ins.dst in 0..<fn.regs.size())
+                    return setReg(st, ins.dst, independentRegFlowState())
+                return st
+            }
+            Opcode.ConstI32,
+                Opcode.ConstI64,
+                Opcode.ConstF64,
+                Opcode.ConstBool,
+                Opcode.ConstNull -> {
+                if (ins.dst in 0..<fn.regs.size())
+                    return setReg(st, ins.dst, independentRegFlowState())
+                return st
+            }
+            Opcode.ConstStr, Opcode.ConstObj, Opcode.ConstEntries -> {
+                val managed = RegFlowState(
+                    ValueState.independent(), AliasSet.known(PlaceSet.empty()), false,
+                    OriginSet.one(Origin.managed())
+                )
+                if (ins.dst in 0..<fn.regs.size()) return setReg(st, ins.dst, managed)
+                return st
+            }
+            Opcode.Mov -> {
+                if (ins.dst in 0..<fn.regs.size() && ins.a in 0..<fn.regs.size()) {
+                    return setReg(st, ins.dst, st.regs[ins.a])
+                }
+                return st
+            }
+            Opcode.RefLocal -> {
+                if (ins.dst in 0..<fn.regs.size() && ins.a in 0..<fn.regs.size()) {
+                    val srcScope = fm.regScopes[ins.a]
+                    val place = RegionPlace.localRoot(srcScope, ins.a)
+                    val ptrState = RegFlowState(
+                        ValueState.of(
+                            ComponentOrigins.single(
+                                RegionPath.root(),
+                                OriginSet.one(Origin.local(srcScope, ins.a, RegionPath.root()))
+                            ), ValidityMap.empty().initialize(RegionPath.root())
+                        ), AliasSet.single(place), false, OriginSet.empty()
+                    )
+                    return setReg(st, ins.dst, ptrState)
+                }
+                return st
+            }
+            Opcode.RefField -> {
+                if (ins.dst in 0..<fn.regs.size() && ins.a in 0..<fn.regs.size() &&
+                    ins.imm in 0..<fn.members.size()) {
+                    // A field reached through a `ptr` has no tracked place: like a class field.
+                    if (fInfo.memberStructIndices[ins.imm] >= 0 && fn.regs[ins.a].type !is IrPtrType) {
+                        val fldIdx = fInfo.memberFieldIndices[ins.imm]
+                        val rel = RegionPath.root().field(fldIdx)
+                        val src = st.regs[ins.a]
+                        val ptrState = RegFlowState(
+                            ValueState.of(
+                                projectPointerOrigins(src.value.origins, rel),
+                                ValidityMap.empty().initialize(RegionPath.root())
+                            ), src.aliases.project(rel), src.readOnly, OriginSet.empty()
+                        )
+                        return setReg(st, ins.dst, ptrState)
+                    } else {
+                        // Class field byref: heap storage, retains managed owner base.
+                        // Through a `ptr` there is no owner to retain.
+                        val ptrState = RegFlowState(
+                            ValueState.independent(), AliasSet.unknownAlias(), false,
+                            st.regs[ins.a].ownerOrigins
+                        )
+                        return setReg(st, ins.dst, ptrState)
+                    }
+                }
+                return st
+            }
+            Opcode.RefElem, Opcode.RefView -> {
+                if (ins.dst in 0..<fn.regs.size() && ins.a in 0..<fn.regs.size()) {
+                    val ptrState = RegFlowState(
+                        ValueState.independent(), AliasSet.unknownAlias(), false,
+                        st.regs[ins.a].ownerOrigins
+                    )
+                    return setReg(st, ins.dst, ptrState)
+                }
+                return st
+            }
+            Opcode.RefLoad -> {
+                if (ins.dst in 0..<fn.regs.size() && ins.a in 0..<fn.regs.size()) {
+                    val loaded = readThroughByref(st, ins.a, fn.regs[ins.dst].type)
+                    return setReg(st, ins.dst, loaded)
+                }
+                return st
+            }
+            Opcode.RefStore -> {
+                if (ins.a in 0..<fn.regs.size() && ins.c in 0..<fn.regs.size()) {
+                    return writeThroughByref(st, ins.a, ins.c)
+                }
+                return st
+            }
+            Opcode.ClosureNew -> {
+                if (ins.imm in 0..<fn.calls.size()) {
+                    for (arg in fn.calls[ins.imm].args) {
+                        if (arg in 0..<fn.regs.size() &&
+                            hasScopedOrByref(meta, vc, fn.regs[arg].type, 0)) {
+                            reportOnce(
+                                "scoped/byref value %${fn.regs[arg].name} cannot be captured by closure"
+                            )
+                        }
+                    }
+                }
+                if (ins.dst in 0..<fn.regs.size()) {
+                    return setReg(st, ins.dst, managedRegFlowState)
+                }
+                return st
+            }
+            Opcode.ClosureCap -> {
+                if (ins.dst in 0..<fn.regs.size()) {
+                    val dt = fn.regs[ins.dst].type
+                    return setReg(st, ins.dst, loadedState(meta, vc, dt))
+                }
+                return st
+            }
+            Opcode.ArrayNew, Opcode.New, Opcode.NewInline -> {
+                if (ins.dst in 0..<fn.regs.size()) {
+                    return setReg(st, ins.dst, managedRegFlowState)
+                }
+                return st
+            }
+            Opcode.ArrayFreeze -> {
+                if (ins.dst in 0..<fn.regs.size() && ins.a in 0..<fn.regs.size()) {
+                    return setReg(st, ins.dst, st.regs[ins.a])
+                }
+                return st
+            }
+            Opcode.FieldLoad, Opcode.ArrayLoad, Opcode.FieldArrayLoad, Opcode.GlobalLoad -> {
+                if (ins.dst in 0..<fn.regs.size()) {
+                    val dt = fn.regs[ins.dst].type
+                    return setReg(st, ins.dst, loadedState(meta, vc, dt))
+                }
+                return st
+            }
+            Opcode.FieldStore, Opcode.ArrayStore, Opcode.FieldArrayStore -> {
+                if (ins.c in 0..<fn.regs.size()) {
+                    val origins = st.regs[ins.c].value.origins.allOrigins()
+                    if (hasScopedOrByref(meta, vc, fn.regs[ins.c].type, 0) ||
+                        originsDependOnLocal(origins)) {
+                        reportOnce("cannot store lifetime-bearing value into managed heap storage")
+                    }
+                    return invalidateOwnersOnAliasingWrite(st, fn.regs[ins.c].type)
+                }
+                return st
+            }
+            Opcode.GlobalStore -> {
+                if (ins.a in 0..<fn.regs.size()) {
+                    val origins = st.regs[ins.a].value.origins.allOrigins()
+                    if (hasScopedOrByref(meta, vc, fn.regs[ins.a].type, 0) ||
+                        originsDependOnLocal(origins)) {
+                        reportOnce("cannot store lifetime-bearing value into global storage")
+                    }
+                    return invalidateOwnersOnAliasingWrite(st, fn.regs[ins.a].type)
+                }
+                return st
+            }
+            Opcode.Call, Opcode.CallIface, Opcode.CallT, Opcode.ClosureCall -> {
+                val outcome = checkAndApplyCall(st, ins, false)
+                if (ins.dst != kImgNoReg && ins.dst in 0..<fn.regs.size()) {
+                    return setReg(outcome.state, ins.dst, outcome.result)
+                }
+                return outcome.state
+            }
+            Opcode.OptLift, Opcode.OptUnwrap, Opcode.NonNull, Opcode.Cast -> {
+                if (ins.dst in 0..<fn.regs.size() && ins.a in 0..<fn.regs.size()) {
+                    return setReg(st, ins.dst, st.regs[ins.a])
+                }
+                return st
+            }
+            Opcode.OptNone -> {
+                if (ins.dst in 0..<fn.regs.size())
+                    return setReg(st, ins.dst, independentRegFlowState())
+                return st
+            }
+            else -> {
+                if (ins.dst != kImgNoReg && ins.dst in 0..<fn.regs.size()) {
+                    return setReg(st, ins.dst, independentRegFlowState())
+                }
+                return st
+            }
+        }
+    }
+}
+
+private class CallOutcome(val result: RegFlowState, val state: FlowState)
+
+// Returns whether inference changed the function's summary.
+private fun verifyFnRegionDataflow(
+    vc: VerifyContext, meta: RegionProgramMeta, fnIdx: Int, fm: FnRegionMeta, isRecursive: Boolean,
+    infer: Boolean
+): Boolean {
+    val fn = vc.img.functions[fnIdx]
+    val fInfo = vc.fnInfos[fnIdx]
+    val nblocks = fn.blocks.size()
+    val nregs = fn.regs.size()
+    if (nblocks == 0) return false
+
+    vc.fn = fn
+    vc.fnIndex = fnIdx
+    vc.block = null
+    vc.instr = null
+    vc.ctx = fn.typeParams
+
+    val relations = RegionRelations.withDeclared(fm.scopes, fm.summary.requirements)
+    val ctx = FnDataflowCtx(vc, meta, fn, fnIdx, fInfo, fm, relations, isRecursive)
+
+    // Seed entry state at block 0.
+    // A struct register is storage that starts zeroed and can be filled field by field through
+    // `ref.local`, so it is readable from the start; a zeroed value depends on nothing.
+    val initRegs = ArrayList<RegFlowState>()
+    var initStorage = RegionState.empty()
+    for (r in 0..<nregs) {
+        if (r >= fn.numParams && fn.regs[r].type is IrStructType) {
+            initRegs.add(independentRegFlowState())
+            initStorage = initStorage.bind(
+                RegionPlace.localRoot(fm.regScopes[r], r), ValueState.independent()
+            )
+        } else {
+            initRegs.add(emptyRegFlowState())
+        }
+    }
+
+    for (p in 0..<fn.numParams) {
+        val pt = fn.regs[p].type
+        val mode = fm.summary.paramModes[p]
+        val root = RegionPath.root()
+        if (pt is IrByrefType) {
+            val place = RegionPlace.parameterRoot(p)
+            val ptrOrigins = ComponentOrigins.single(root, OriginSet.one(Origin.place(p, root)))
+            initRegs[p] = RegFlowState(
+                ValueState.of(ptrOrigins, ValidityMap.empty().initialize(root)),
+                AliasSet.single(place), mode == ParamMode.ReadOnlyRef, OriginSet.empty()
+            )
+            val hasDep = hasDependencyComponents(meta, vc, pt.elem, 0)
+            val contents =
+                if (hasDep) ComponentOrigins.single(root, OriginSet.one(Origin.input(p, root)))
+                else ComponentOrigins.empty()
+            initStorage = initStorage.bind(
+                place, ValueState.of(contents, ValidityMap.empty().initialize(root))
+            )
+        } else if (hasDependencyComponents(meta, vc, pt, 0)) {
+            val inputOrigins = OriginSet.one(Origin.input(p, root))
+            val valSt = ValueState.of(
+                ComponentOrigins.single(root, inputOrigins), ValidityMap.empty().initialize(root)
+            )
+            initRegs[p] = RegFlowState(
+                valSt, AliasSet.known(PlaceSet.empty()), false,
+                if (regIsRef(pt)) inputOrigins else OriginSet.empty()
+            )
+            if (pt is IrStructType) {
+                initStorage = initStorage.bind(RegionPlace.localRoot(fm.regScopes[p], p), valSt)
+            }
+        } else {
+            initRegs[p] = independentRegFlowState()
+            if (pt is IrStructType) {
+                initStorage = initStorage.bind(
+                    RegionPlace.localRoot(fm.regScopes[p], p), ValueState.independent()
+                )
+            }
+        }
+    }
+
+    val entryState = FlowState(initRegs, initStorage, WriteMap.empty())
+
+    // Build transition lookup.
+    val transMap = HashMap<RegionEdgeKey, ArrayList<RegionScopeOp>>()
+    for (tr in fm.transitions) transMap[tr.key] = tr.ops
+
+    val inStates = arrayOfNulls<FlowState>(nblocks)
+    inStates[0] = entryState
+    val queued = BitSet(nblocks)
+    val work = ArrayList<Int>()
+    work.add(0)
+    queued.set(0)
+
+    val reads = ArrayList<Int>()
+    val succ = ArrayList<Int>()
+
+    while (!work.isEmpty()) {
+        val bi = work.pop()
+        queued.clear(bi)
+        val b = fn.blocks[bi]
+        vc.block = b
+        var cur = inStates[bi]!!.copy()
+        val blockFaultExits = transMap.containsKey(RegionEdgeKey(bi, RegionEdgeKind.Fault, 0))
+
+        for (ii in 0..<b.instrs.size()) {
+            val ins = b.instrs[ii]
+            vc.instr = ins
+
+            // Check readability of every read operand before instruction execution.
+            // `ref.local` takes storage address without reading contents.
+            if (ins.op != Opcode.RefLocal && ins.op != Opcode.PtrLocal) {
+                collectReads(fn, ins, reads)
+                for (r in reads) ctx.checkReadable(cur, r, "operand")
+            }
+
+            // Capture pre-instruction fault state for covering handlers and uncaught fault exits.
+            val catchableFault = canInstrRaiseCatchableFault(vc, fInfo, ins)
+            val anyFault = canInstrFault(vc, fInfo, ins)
+            var covered = false
+            if (catchableFault) {
+                for (h in fn.handlers) if (bi >= h.startBlock && bi < h.endBlock) covered = true
+            }
+            val faultExit = anyFault && blockFaultExits
+            if (covered || faultExit) {
+                var faultBase = cur
+                if ((covered || ctx.calleeWrites(ins)) &&
+                    plainCall(ins.op) == Opcode.Call && ins.imm in 0..<fn.calls.size()) {
+                    faultBase = ctx.checkAndApplyCall(cur, ins, true).state
+                }
+                if (catchableFault) {
+                    for (hi in 0..<fn.handlers.size()) {
+                        val h = fn.handlers[hi]
+                        if (bi < h.startBlock || bi >= h.endBlock) continue
+                        val ops =
+                            transMap[RegionEdgeKey(bi, RegionEdgeKind.Handler, hi)] ?:
+                                ArrayList<RegionScopeOp>()
+                        var hState = ctx.applyOps(faultBase, ops).copy()
+                        if (h.exReg in 0..<nregs) {
+                            val exState = if (ins.op == Opcode.Throw && ins.a in 0..<nregs) {
+                                cur.regs[ins.a]
+                            } else {
+                                rootState(OriginSet.one(Origin.opaque()), OriginSet.one(Origin.opaque()))
+                            }
+                            hState = ctx.setReg(hState, h.exReg, exState)
+                        }
+                        joinIntoBlock(h.handlerBlock, hState, inStates, queued, work)
+                    }
+                }
+                if (faultExit) ctx.recordExit(faultBase)
+            }
+
+            // Handle terminators specially.
+            if (isTryCall(ins.op)) {
+                val ci = fn.calls[ins.imm]
+                val outcome = ctx.checkAndApplyCall(cur, ins, false)
+                // Error edge (ordinal 1): do NOT define `ins.dst`.
+                val errOps =
+                    transMap[RegionEdgeKey(bi, RegionEdgeKind.Normal, 1)] ?:
+                        ArrayList<RegionScopeOp>()
+                var errState = outcome.state.copy()
+                val errReg = ci.errReg
+                if (errReg != null && errReg in 0..<nregs) {
+                    val opaque = OriginSet.one(Origin.opaque())
+                    errState = ctx.setReg(
+                        errState, errReg,
+                        rootState(opaque, opaque)
+                    )
+                }
+                errState = ctx.applyOps(errState, errOps)
+                joinIntoBlock(ci.errBlock, errState, inStates, queued, work)
+
+                // Ok edge (ordinal 0): define `ins.dst` on success only.
+                val okOps =
+                    transMap[RegionEdgeKey(bi, RegionEdgeKind.Normal, 0)] ?:
+                        ArrayList<RegionScopeOp>()
+                var okState = outcome.state
+                if (ins.dst != kImgNoReg && ins.dst in 0..<nregs) {
+                    okState = ctx.setReg(okState, ins.dst, outcome.result)
+                }
+                okState = ctx.applyOps(okState, okOps)
+                joinIntoBlock(ci.okBlock, okState, inStates, queued, work)
+                continue
+            }
+
+            if (ins.op == Opcode.Ret) {
+                if (ins.a != kImgNoReg && ins.a in 0..<nregs) {
+                    val retSt = cur.regs[ins.a]
+                    val retOrigins = if (fn.ret is IrByrefType ||
+                        hasDependencyComponents(meta, vc, fn.ret, 0)) {
+                        retSt.value.origins
+                    } else {
+                        ComponentOrigins.empty()
+                    }
+                    for (entry in retOrigins.entries()) {
+                        for (origin in entry.origins.list()) {
+                            if (origin.isLocal()) {
+                                ctx.reportOnce(
+                                    "result ${entry.path.render()}: local origin ${origin.render()} escapes"
+                                )
+                            }
+                        }
+                    }
+                    ctx.derivedResults =
+                        if (!ctx.hasNormalReturn) retOrigins
+                        else ctx.derivedResults.join(retOrigins)
+                    ctx.hasNormalReturn = true
+                }
+                ctx.recordExit(cur)
+                continue
+            }
+
+            if (ins.op == Opcode.RetErr) {
+                ctx.recordExit(cur)
+                continue
+            }
+
+            if (ins.op == Opcode.Throw || ins.op == Opcode.Trap) {
+                continue
+            }
+
+            val s = ins.info.shape
+            if (s == Shape.Jmp || s == Shape.Br || s == Shape.Switch) {
+                collectSuccessors(fn, b, succ)
+                for (si in 0..<succ.size()) {
+                    val ops =
+                        transMap[RegionEdgeKey(bi, RegionEdgeKind.Normal, si)] ?:
+                            ArrayList<RegionScopeOp>()
+                    joinIntoBlock(succ[si], ctx.applyOps(cur, ops), inStates, queued, work)
+                }
+                continue
+            }
+
+            cur = ctx.transferInstr(cur, ins)
+        }
+    }
+
+    vc.block = null
+    vc.instr = null
+
+    // Check derived summary against stored/expected summary.
+    val derivedSummary = RegionSummary.inferredWithRequirements(
+        fm.summary.paramModes, ctx.derivedResults, ctx.derivedWrites, fm.summary.requirements
+    )
+    if (isRecursive && writeMapHasLifetimeOrigins(meta, vc, fn, ctx.derivedWrites)) {
+        vc.error(
+            "recursive function '${fn.name}' body performs lifetime-bearing writes: ${ctx.derivedWrites.render()}"
+        )
+    }
+    if (infer) {
+        meta.fnMeta[fnIdx] = FnRegionMeta(
+            fm.scopes, fm.entryBlocks, fm.blockScopes, fm.regScopes, fm.transitions, derivedSummary
+        )
+        validateRegionSummary(vc, meta, fn, derivedSummary)
+        return derivedSummary != fm.summary
+    }
+    for (v in summaryViolations(fm.summary, derivedSummary)) {
+        vc.error(v)
+    }
+    return false
+}
+
+private fun joinIntoBlock(
+    target: Int, outgoing: FlowState, inStates: Array<FlowState?>, queued: BitSet,
+    work: ArrayList<Int>
+) {
+    val existing = inStates[target]
+    if (existing == null) inStates[target] = outgoing.copy()
+    else if (!existing.joinFrom(outgoing)) return
+    if (target !in queued) {
+        queued.set(target)
+        work.add(target)
+    }
+}

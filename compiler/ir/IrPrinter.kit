@@ -6,7 +6,7 @@ import kit.text.*
 
 // Replaces `#0`, `#1`, ... in a canonical signature with the names in `tps`,
 // mirroring `name_sig_params` in `src/ir/printer.cpp`.
-internal fun nameSigParams(sig: String, tps: ArrayList<IrTypeParam>): String {
+fun nameSigParams(sig: String, tps: ArrayList<IrTypeParam>): String {
     if (sig.isEmpty() || tps.isEmpty() || !sig.contains('#')) return sig
     val sb = StringBuilder()
     var i = 0
@@ -127,7 +127,7 @@ private fun renderIrTypeParams(tps: ArrayList<IrTypeParam>, scope: ArrayList<IrT
     return sb.toString()
 }
 
-internal fun printPackedLayout(sb: StringBuilder, layout: IrPackedLayout, indent: String) {
+fun printPackedLayout(sb: StringBuilder, layout: IrPackedLayout, indent: String) {
     val endian = if (layout.bigEndian) "big" else "little"
     val backing = if (layout.backingBits == 0) "inferred" else "u${layout.backingBits}"
     sb.appendLine("${indent}packed $endian backing $backing")

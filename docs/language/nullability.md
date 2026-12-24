@@ -34,7 +34,7 @@ Two guarantees, in order:
   false, `!is` true, `as?` returns null and `as` fails at the cast. For a null operand,
   `x is List<String>?` is true and `x is List<String>` is false. At IR level `is.type`
   returns false for null and `cast` passes null through. The lowering
-  ([Lower.kit](../../compiler/lowering/Lower.kit)) handles the outer null case separately. Do not
+  ([Lower.kit](../../compiler/frontend/lowering/Lower.kit)) handles the outer null case separately. Do not
   strip an inner `?` when lowering those checks.
 
 ## Generic bounds and map absence

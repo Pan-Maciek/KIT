@@ -19,13 +19,6 @@ class SemanticSnapshot(val program: Program, val diags: Diagnostics, val index: 
 fun semanticSnapshotOf(program: Program, diags: Diagnostics): SemanticSnapshot =
     SemanticSnapshot(program, diags, analyzeProgram(program, diags))
 
-// Whether `fileId` is one of the user's sources: neither std nor the bundled assertion library.
-fun semanticIsUserFile(program: Program, fileId: Int): Boolean {
-    if (fileId < program.numStdlibFiles || fileId >= program.files.size()) return false
-    val module = program.moduleOf(fileId)
-    return module !in 0..<program.modules.size() || program.modules[module].name != testModule
-}
-
 fun semanticSourceText(src: SourceText): String = src.textOf(0, src.bytes.size)
 
 // The comment that makes `kit query diagnostics` skip a whole file (fixtures that are broken on

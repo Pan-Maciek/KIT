@@ -135,15 +135,6 @@ fun writeTypeParams(sink: ByteSink, tables: Tables, tps: ArrayList<IrTypeParam>)
     }
 }
 
-// The type parameters a virtual method's types can name: its class's, then its own.
-fun vmethodScope(cls: ArrayList<IrTypeParam>, own: ArrayList<IrTypeParam>): ArrayList<IrTypeParam> {
-    if (own.isEmpty()) return cls
-    val out = ArrayList<IrTypeParam>()
-    out.addAll(cls)
-    out.addAll(own)
-    return out
-}
-
 // The end of a call-table entry: the error register of a `.try` call and its two blocks,
 // or 0xFFFF alone.
 fun writeErrorEdge(sink: ByteSink, errReg: Int?, okBlock: Int, errBlock: Int) {

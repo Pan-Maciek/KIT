@@ -55,7 +55,7 @@ inner object point at an outer one. With links kept within a region, what is rea
 exactly in that region, so it can be stored to again (appending at a list's tail). Allowing inward to
 outward links later needs the checker to tell a known region from a lower bound.
 
-A4 is inferred in `compiler/sema/SemaRegions.kit`: a function that needs the arena gets a hidden `$arena`
+A4 is inferred in `compiler/frontend/sema/SemaRegions.kit`: a function that needs the arena gets a hidden `$arena`
 context parameter, and the IR verifier finds what each function returns and asks of its callers again.
 Not covered yet: trait, generic and fallible functions, and telling apart the regions of one function's
 temporaries from those of its result.

@@ -124,7 +124,7 @@ Branches, scripts, probes and the UI come after it. The aim is a faster everyday
 
 1. **Daemon.** `kit query`, `kit refactor` and `kit check` ask a running process, which keeps the checked program
    in memory. While no file has changed, the answer needs no parsing or checking. `LspWorkspace`
-   ([Workspace.kit](../../compiler/lsp/Workspace.kit)) already caches one snapshot per project; the daemon could
+   ([Workspace.kit](../../compiler/tooling/lsp/Workspace.kit)) already caches one snapshot per project; the daemon could
    share it. `std` has no socket API yet, so the connection needs a native.
 2. **Related tests (agreed to come before finer incremental checking).** Record which functions each test
    reaches and run only the tests a change can affect. Test runs take minutes, while the compiler compiles

@@ -66,7 +66,7 @@ run_match("test Failing.kit" 1 "FAIL "
 run_match("test Failing.kit --filter still" 0 "1 passed, 0 failed\n$"
   ${KIT_SELF} test ${SRC_DIR}/tests/data/testrunner/Failing.kit --filter still)
 
-file(GLOB PROJECT_SOURCES "${SRC_DIR}/compiler/project/*.kit")
+file(GLOB PROJECT_SOURCES "${SRC_DIR}/compiler/tooling/project/*.kit")
 file(GLOB PROJECT_TESTS "${SRC_DIR}/tests/project/*.kit")
 execute_process(COMMAND ${KIT_SELF} test ${PROJECT_SOURCES} ${PROJECT_TESTS}
                 WORKING_DIRECTORY ${SRC_DIR}

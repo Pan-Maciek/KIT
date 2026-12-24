@@ -1303,7 +1303,7 @@ more than 256 levels deep are rejected.
 ### Grammar
 
 A sketch of the syntax. It omits annotations and some modifiers. The parser in
-[compiler/syntax](../../compiler/syntax) is authoritative.
+[compiler/frontend/syntax](../../compiler/frontend/syntax) is authoritative.
 
 Lexical structure: `//` and nested `/* */` comments. Statements end at a newline or `;`.
 

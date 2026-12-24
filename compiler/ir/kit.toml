@@ -1,0 +1,9 @@
+# The compiler's typed IR: types, instructions, modules and textual KIR.
+[module]
+name = "kit-ir"
+version = "0.1.0"
+kind = "library"
+sources = ["."]
+
+[dependencies]
+kit-common = { path = "../common" }

@@ -1,0 +1,121 @@
+// Compiler-local interned identifier: a 4-byte handle into `SymbolTable`.
+// Comparing and hashing Symbols is O(1) on `id`; `SymbolTable` maps back to `String`.
+
+import kit.collection.*
+import kit.core.*
+
+struct Symbol {
+    val id: Int
+
+    // Note: Kit's `private` on a `constructor fun` is type-private (blocks `SymbolTable` too),
+    // and primary constructors accept no visibility modifier, so `internal` is the strictest
+    // constructor visibility supported here (blocks other modules; `compiler/` is one module).
+    constructor fun new(id: Int): Symbol = Symbol { id }
+
+    fun isValid(): Boolean = id >= 0
+
+    fun text(): String = SymbolTable.text(this)
+
+    override fun toString(): String = if (isValid()) SymbolTable.text(this) else "<no symbol>"
+
+    override fun hashCode(): ULong = id.toULong()
+
+    operator fun equals(other: Symbol): Boolean = id == other.id
+}
+
+// Sentinel for an absent or non-identifier symbol. (Kit structs cannot hold static/companion vals.)
+val noSymbol = Symbol(-1)
+
+// Process-wide compiler string interner backing `Symbol` handles.
+// `internSlice` hashes raw bytes directly and only allocates a `String` on a cache miss.
+object SymbolTable {
+    private val strings = ArrayList<String>()
+    private val hashes = ArrayList<ULong>()
+    private var buckets = Array<Int>(256) { i -> -1 }
+
+    fun size(): Int = strings.size()
+
+    fun text(sym: Symbol): String = strings[sym.id]
+
+    fun find(s: String): Symbol {
+        val h = s.hashCode()
+        val mask = buckets.size - 1
+        var slot = h.toInt() and mask
+        while (true) {
+            val id = buckets[slot]
+            if (id == -1) return noSymbol
+            if (hashes[id] == h && strings[id] == s) return Symbol(id)
+            slot = (slot + 1) and mask
+        }
+    }
+
+    fun intern(s: String): Symbol = Symbol(internId(s))
+
+    // The id-based forms avoid a `Symbol` struct in hot callers such as the lexer.
+    fun internId(s: String): Int {
+        val h = s.hashCode()
+        val mask = buckets.size - 1
+        var slot = h.toInt() and mask
+        while (true) {
+            val id = buckets[slot]
+            if (id == -1) return insertId(s, h, slot)
+            if (hashes[id] == h && strings[id] == s) return id
+            slot = (slot + 1) and mask
+        }
+    }
+
+    fun internSlice(bytes: ReadOnlyArray<UByte>, start: Int, len: Int): Symbol =
+        Symbol(internSliceId(bytes, start, len))
+
+    fun internSliceId(bytes: ReadOnlyArray<UByte>, start: Int, len: Int): Int {
+        for (i in 0..<len) {
+            if (bytes[start + i].toInt() >= 0x80) return internId(decodeUtf8Lossy(bytes, start, start + len))
+        }
+        val h = hashBytes(bytes, start, len)
+        val mask = buckets.size - 1
+        var slot = h.toInt() and mask
+        while (true) {
+            val id = buckets[slot]
+            if (id == -1) {
+                val s = if (len == 0) "" else String.create(len) { i -> bytes[start + i] }
+                return insertId(s, h, slot)
+            }
+            if (hashes[id] == h && sliceEquals(strings[id], bytes, start, len)) return id
+            slot = (slot + 1) and mask
+        }
+    }
+
+    fun textById(id: Int): String = strings[id]
+
+    fun internString(bytes: ReadOnlyArray<UByte>, start: Int, len: Int): String =
+        strings[internSliceId(bytes, start, len)]
+
+    private fun insertId(s: String, h: ULong, slot: Int): Int {
+        val id = strings.size()
+        strings.add(s)
+        hashes.add(h)
+        buckets[slot] = id
+        if (strings.size() * 10 >= buckets.size * 7) rehash()
+        return id
+    }
+
+    private fun rehash() {
+        val newCap = buckets.size * 2
+        val next = Array<Int>(newCap) { i -> -1 }
+        val mask = newCap - 1
+        for (id in 0..<hashes.size()) {
+            var slot = hashes[id].toInt() and mask
+            while (next[slot] != -1) slot = (slot + 1) and mask
+            next[slot] = id
+        }
+        buckets = next
+    }
+}
+
+private fun sliceEquals(s: String, bytes: ReadOnlyArray<UByte>, start: Int, len: Int): Boolean {
+    if (s.length != len) return false
+    for (i in 0..<len) {
+        if (s.byteAt(i) != bytes[start + i]) return false
+    }
+    return true
+}

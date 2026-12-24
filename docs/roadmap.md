@@ -88,9 +88,9 @@ Ordered so ready work compounds without being invalidated by upcoming designs.
    2. Typed modifiers and declaration sites in the parser: replace `DeclMods` bools, the
       string modifier ladder and the duplicated soft-keyword lists in `ParserCursor`/`Lexer`/
       `Completion` with `DeclSite` (`TopLevel`/`Member`) and a `Modifier` lookup.
-3. **Independent compiler projects:** extract common semantics, compiler IR, frontend, image,
-   tooling and CLI projects; keep the assembler independent
-   ([self-hosted-jit.md §5](design/self-hosted-jit.md)). *Medium.*
+3. **Independent compiler projects** — done: common, IR, image, frontend, tooling and CLI
+   ([compiler/README.md](../compiler/README.md)). Left of [self-hosted-jit.md §5](design/self-hosted-jit.md):
+   measure the std subset the JIT keeps after linking. *Easy.*
 
 ### Wave 2 — toolchain
 
@@ -158,7 +158,7 @@ Cross-cutting questions without a single owning doc. Per-design questions stay i
   pure global initializers, immutable-array snapshot copy elision, a non-null `ArrayList`
   specialization, and hot code replacement as a debugging experiment.
 - **Naming clashes to resolve before implementing:** `Span` (already the source-location struct in
-  `compiler/syntax/SourceText.kit`) and `Arena` (already the runtime MethodTable arena)
+  `compiler/common/SourceText.kit`) and `Arena` (already the runtime MethodTable arena)
   ([spans.md](design/spans.md), [allocators.md](design/allocators.md)).
 - **Native ownership:** whether `NativeHandle.adopt` should keep accepting any `NativePtr`
   ([pointers.md](design/pointers.md)).

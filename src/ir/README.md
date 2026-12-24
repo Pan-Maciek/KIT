@@ -2,7 +2,7 @@
 
 This directory owns the runtime's in-memory module model, exact types, opcodes and
 symbolic reference resolution. It does not parse `.kit` source. Verification and part
-linking are written in Kit ([compiler/verify](../../compiler/verify),
+linking are written in Kit ([compiler/image/verify](../../compiler/image/verify),
 [ImageLinker.kit](../../compiler/image/ImageLinker.kit)). The normative contract is [the IR specification](../../docs/internals/ir.md).
 
 ## Where behavior lives

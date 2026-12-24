@@ -1,0 +1,7 @@
+# What every layer shares: the opcode table (from src/ir/ops.def), primitive types, source positions,
+# diagnostics and collections.
+[module]
+name = "kit-common"
+version = "0.1.0"
+kind = "library"
+sources = ["."]

@@ -1,0 +1,328 @@
+// Addresses, loads and stores of variables' cells, fields, globals and structs.
+
+// An optional struct that can be written through (PlaceLowering.optionalPlace).
+
+import kit.collection.*
+
+import kit.core.*
+
+internal class OptionalPlace(val value: String, val ref: String)
+
+// Where values live, and how to read, write and take a byref to them.
+internal class PlaceLowering(private val lowerer: FnLowerer, private val out: FnEmitter) {
+    private val prog: Program = lowerer.prog
+    private val cellClass: String = cellClassName(lowerer.prog)
+
+    // The cell class holding a captured `var` of type `t`.
+    private fun cellName(t: SemType): IrQualName {
+        if (t is WidthType) return IrQualName.simple(widthCellName(prog, prog.emitModule, t))
+        val args = ArrayList<IrType>()
+        args.add(irInnerType(t))
+        return IrQualName(cellClass, args)
+    }
+
+    // `r` = a new cell for a captured `var` of type `t`.
+    internal fun emitCellNew(r: String, t: SemType) {
+        out.emit(IrNewOp(r, cellName(t)).withSite(out.site()))
+    }
+
+    internal fun cellIrType(t: SemType): IrType = IrRefType(IrNamed.of(cellName(t), false), false)
+
+    // The `v` field of the cell holding a captured `var` of type `t`.
+    private fun cellMember(t: SemType): IrMemberRef = IrMemberRef(cellName(t), "v")
+
+    // A byref to the struct value `e`: to where it is stored, if that can be
+    // written through or `forCall` is false and it cannot change anyway, else
+    // to a copy (a method must not write a `val`).
+    internal fun structAddr(e: TExpr, forCall: Boolean): String {
+        if (e.type.isRegionRef()) return lowerer.typed.lower(e)  // the value is the address
+        if (e is TTemp) {
+            val source = e.temp.source ?: e.temp
+            if (source.byRef) return source.reg
+        }
+        if (e is TLocal) {
+            val sym = e.sym
+            // (A smart cast from `Any` gives a copy.)
+            // (Also a smart cast from `P?`: the struct is inside the optional.)
+            if (sym.type.kind == SemTypeKind.Struct) {
+                val r = lowerer.lookupVar(sym)
+                if (sym.isRef) return r
+                if (sym.boxed) {  // the struct lives in the cell
+                    val d = out.temp(byrefIr(e.type))
+                    out.emit(IrFieldOp(d, irOp(Opcode.RefField), r, cellMember(sym.type)))
+                    return d
+                }
+                return refLocal(r, e.type, forCall && sym.isVal)
+            }
+        }
+        if (e is TThisProp && stableField(e.prop, forCall)) return refField(lowerer.thisReg(), e.prop)
+        if (e is TGlobal && !(forCall && e.global.isVal)) return globalRef(e.global)
+        if (e is TThis) return lowerer.lookupVar(e.sym)
+        if (e is TNotNull) {
+            val place = optionalPlace(e.operand, forCall)
+            if (place != null) {
+                out.eUnary(irOp(Opcode.OptUnwrap), out.temp(e.type), place.value)  // traps if absent
+                return place.ref
+            }
+            if (e.operand.type.isStruct()) return structAddr(e.operand, forCall)
+        }
+        if (e is TFieldRead && !e.safe && stableField(e.prop, forCall))
+            return refField(lowerReceiver(e.receiver, forCall), e.prop)
+        if (e is TIndex) {
+            val t = e.array.type
+            if (t is ArrayType && t.arrayKind == ArrayKind.Mutable) {
+                val arr = lowerer.typed.lowerLhs(e.array, e.index)
+                val idx = lowerer.typed.lower(e.index)
+                val d = out.temp(byrefIr(e.type))
+                out.eBinary(irOp(Opcode.RefElem), d, arr, idx)
+                return d
+            }
+        }
+        if (e is TStructView) {
+            val arr = lowerer.typed.lowerLhs(e.bytes, e.offset)
+            val off = lowerer.typed.lower(e.offset)
+            val d = out.temp(byrefIr(e.type))
+            out.eBinary(irOp(Opcode.RefView), d, arr, off)
+            return d
+        }
+        val v = lowerer.typed.lower(e)
+        return refLocal(v, e.type, out.isVar(v))
+    }
+
+    // The `P?` stored at `e`, if it can be written through (and `forCall` need
+    // not keep it): its value, and a byref to the struct inside it.
+    internal fun optionalPlace(e: TExpr, forCall: Boolean): OptionalPlace? {
+        if (e is TLocal) {
+            val sym = e.sym
+            if (!sym.type.isValueOptional() || sym.isVal) return null
+            val r = lowerer.lookupVar(sym)
+            val d = out.temp(byrefIr(prog.types.nonNull(sym.type)))
+            if (!sym.boxed) {
+                out.eUnary(irOp(Opcode.RefLocal), d, r)
+                return OptionalPlace(r, d)
+            }
+            val value = out.temp(sym.type)
+            emitCellLoad(value, r, sym.type)
+            out.emit(IrFieldOp(d, irOp(Opcode.RefField), r, cellMember(sym.type)))
+            return OptionalPlace(value, d)
+        }
+        if (e is TThisProp) return optionalField(lowerer.thisReg(), e.prop)
+        if (e is TGlobal) {
+            val g = e.global
+            if (g.isVal || !g.type!!.isValueOptional()) return null
+            val value = out.temp(g.type!!)
+            emitGlobalLoad(value, g)
+            return OptionalPlace(value, globalRef(g))
+        }
+        if (e is TFieldRead) {
+            val prop = e.prop
+            if (e.safe || prop.isVal || !prop.type!!.isValueOptional()) return null
+            return optionalField(lowerReceiver(e.receiver, forCall), prop)
+        }
+        if (e is TIndex) {
+            val t = e.array.type
+            if (t is ArrayType && t.arrayKind == ArrayKind.Mutable && t.elem.isValueOptional()) {
+                val arr = lowerer.typed.lowerLhs(e.array, e.index)
+                val idx = lowerer.typed.lower(e.index)
+                val value = out.temp(t.elem)
+                out.eBinary(irOp(Opcode.ArrayLoad, TypeKind.Param), value, arr, idx)
+                val d = out.temp(byrefIr(prog.types.nonNull(t.elem)))
+                out.eBinary(irOp(Opcode.RefElem), d, arr, idx)
+                return OptionalPlace(value, d)
+            }
+        }
+        return null
+    }
+
+    internal fun optionalField(obj: String, p: PropSym): OptionalPlace? {
+        if (p.isVal || p.isAccessor() || !p.type!!.isValueOptional()) return null
+        val value = out.temp(p.type!!)
+        emitFieldLoad(value, obj, p)
+        return OptionalPlace(value, refInside(obj, p))
+    }
+
+    // Whether a byref to property `p` is as good as a copy: a `var`, or a
+    // struct's `val` field that is only read. (A class's `readonly` field has
+    // no byref.)
+    private fun stableField(p: PropSym, forCall: Boolean): Boolean =
+        !p.isPackedField() && !p.isAccessor() && (!p.isVal || (p.owner.isStruct() && !forCall))
+
+    internal fun refLocal(reg: String, t: SemType, copy: Boolean): String {
+        // A scoped class local already holds the address.
+        if (out.regType(reg) is IrPtrType) return out.asNonNull(reg)
+        var r = reg
+        if (copy) {
+            r = out.temp(t)
+            out.eMov(r, reg)
+        }
+        val d = out.temp(byrefIr(t))
+        out.eUnary(addrOp(t), d, r)
+        return d
+    }
+
+    private fun refField(obj: String, p: PropSym): String = refMember(obj, p, p.type!!)
+
+    // A byref to the struct inside the field `p` of type `P?`.
+    private fun refInside(obj: String, p: PropSym): String = refMember(obj, p, prog.types.nonNull(p.type!!))
+
+    private fun refMember(obj: String, p: PropSym, t: SemType): String {
+        val d = out.temp(byrefIr(t))
+        out.emit(IrFieldOp(d, irOp(Opcode.RefField), obj, IrMemberRef(classIrRef(p.owner), p.name)))
+        return d
+    }
+
+    // The receiver of a member of `e`: a byref for a struct.
+    internal fun lowerReceiver(e: TExpr, forCall: Boolean): String =
+        if (e.type.isStruct()) structAddr(e, forCall) else lowerer.typed.lower(e)
+
+    // A trait's property is read and written through its accessor slots; so is a computed one of a class, which is
+    // not stored (and not overridable: a direct call).
+    private fun accessorDispatch(p: PropSym): ClassSym? = if (p.owner.isInterface) p.owner else null
+
+    internal fun emitFieldLoad(dst: String, obj: String, p: PropSym) {
+        if (p.isPackedField()) {
+            lowerer.packed.load(dst, obj, p)
+            return
+        }
+        val getter = p.getter
+        if (getter != null) {
+            val regs = ArrayList<String>()
+            regs.add(obj)
+            lowerer.calls.emitMethodCall(accessorDispatch(p), getter, dst, regs)
+            return
+        }
+        val t = p.type!!
+        if (p.owner.isStruct() && !directField(obj, t)) {
+            val f = refField(obj, p)
+            out.emit(IrUnary(dst, semStorageOp(Opcode.RefLoad, t), f))
+            return
+        }
+        if (p.isLateinit()) {
+            val raw = out.temp(irTypeOf(prog.types.nullable(t)))
+            out.emit(IrFieldOp(raw, semStorageOp(Opcode.FieldLoad, t), obj, IrMemberRef(classIrRef(p.owner), p.name)))
+            out.eMov(dst, out.asNonNull(raw))
+            return
+        }
+        out.emit(IrFieldOp(dst, semStorageOp(Opcode.FieldLoad, t), obj, IrMemberRef(classIrRef(p.owner), p.name)))
+    }
+
+    // Whether a struct's field of type `t` is read and written by `field.load`/`field.store`: one word through a `ptr`.
+    private fun directField(obj: String, t: SemType): Boolean =
+        out.regType(obj) is IrPtrType && !isIrWide(irTypeOf(t))
+
+    internal fun emitFieldStore(obj: String, p: PropSym, v: String) {
+        if (p.isPackedField()) {
+            lowerer.packed.store(obj, p, v)
+            return
+        }
+        val setter = p.setter
+        if (setter != null) {
+            val regs = ArrayList<String>()
+            regs.add(obj)
+            regs.add(out.coerce(v, irTypeOf(p.type!!)))
+            lowerer.calls.emitMethodCall(accessorDispatch(p), setter, "", regs)
+            return
+        }
+        val t = p.type!!
+        val st = irTypeOf(t)
+        if (p.owner.isStruct() && !directField(obj, t)) {
+            val f = refField(obj, p)
+            out.emit(IrEffect(semStorageOp(Opcode.RefStore, t), IrArgs.of(f, v)))
+            return
+        }
+        out.emit(IrFieldStore(semStorageOp(Opcode.FieldStore, t), obj, IrMemberRef(classIrRef(p.owner), p.name), out.coerce(v, st)))
+    }
+
+    internal fun emitCellLoad(dst: String, cellReg: String, t: SemType) {
+        if (dst.isEmpty()) return
+        out.emit(IrFieldOp(dst, semStorageOp(Opcode.FieldLoad, t), cellReg, cellMember(t)))
+    }
+
+    internal fun emitCellStore(cellReg: String, t: SemType, v: String) {
+        val cv = out.coerce(v, irTypeOf(t))
+        out.emit(IrFieldStore(semStorageOp(Opcode.FieldStore, t), cellReg, cellMember(t), cv))
+    }
+
+    // The cell of a global `P?` of a constrained integer, which no array can hold.
+    private fun globalWidthCell(g: GlobalSym): String {
+        val module = if (prog.emitModule == null) null else prog.moduleOf(g.loc.fileId)
+        return widthCellName(prog, module, g.type!! as WidthType)
+    }
+
+    private fun loadWidthCell(g: GlobalSym): String {
+        val cell = out.temp(IrRefType(IrNamed(globalWidthCell(g), false), false))
+        out.emit(IrGlobalLoad(cell, irOp(Opcode.GlobalLoad, TypeKind.Ref), g.ir()))
+        return cell
+    }
+
+    private fun emitWidthCellStore(cell: String, g: GlobalSym, v: String) {
+        val t = irTypeOf(g.type!!)
+        out.emit(IrFieldStore(semStorageOp(Opcode.FieldStore, g.type!!), cell, IrMemberRef(IrQualName.simple(globalWidthCell(g)), "v"),
+            out.coerce(v, t)))
+    }
+
+    // Any other struct or optional-value global is kept in a one-element array.
+    private fun globalCell(g: GlobalSym): String {
+        val arr = out.temp(prog.types.arrayOf(g.type!!))
+        out.emit(IrGlobalLoad(arr, irOp(Opcode.GlobalLoad, TypeKind.Ref), g.ir()))
+        return arr
+    }
+
+    private fun globalRef(g: GlobalSym): String {
+        val arr = globalCell(g)
+        val d = out.temp(byrefIr(prog.types.nonNull(g.type!!)))
+        out.eBinary(irOp(Opcode.RefElem), d, arr, out.constI32(0))
+        return d
+    }
+
+    internal fun emitGlobalLoad(dst: String, g: GlobalSym) {
+        val gt = g.type!!
+        if (gt is WidthType && gt.nullable) {
+            val cell = loadWidthCell(g)
+            out.emit(IrFieldOp(dst, semStorageOp(Opcode.FieldLoad, gt), cell, IrMemberRef(IrQualName.simple(globalWidthCell(g)), "v")))
+            return
+        }
+        if (inGlobalCell(g.type!!)) {
+            val arr = globalCell(g)
+            out.emitArrayLoad(dst, arr, out.constI32(0), null, g.type!!)
+            return
+        }
+        out.emit(IrGlobalLoad(dst, semStorageOp(Opcode.GlobalLoad, g.type!!), g.ir()))
+    }
+
+    internal fun emitGlobalStore(g: GlobalSym, v: String) {
+        val gt = g.type!!
+        if (gt is WidthType && gt.nullable) {
+            emitWidthCellStore(loadWidthCell(g), g, v)
+            return
+        }
+        val st = irTypeOf(gt)
+        if (inGlobalCell(g.type!!)) {
+            val arr = globalCell(g)
+            out.emit(IrStore(semStorageOp(Opcode.ArrayStore, g.type!!), arr, IrOperand.imm(IrIntImm(0L)), out.coerce(v, st)))
+            return
+        }
+        out.emit(IrGlobalStore(semStorageOp(Opcode.GlobalStore, g.type!!), g.ir(), out.coerce(v, st)))
+    }
+
+    internal fun emitGlobalInit(g: GlobalSym, v: String) {
+        val gt = g.type!!
+        if (gt is WidthType && gt.nullable) {
+            val name = globalWidthCell(g)
+            val cell = out.temp(IrRefType(IrNamed(name, false), false))
+            out.emit(IrNewOp(cell, IrQualName.simple(name)).withSite(out.site()))
+            emitWidthCellStore(cell, g, v)
+            out.emit(IrGlobalStore(irOp(Opcode.GlobalStore, TypeKind.Ref), g.ir(), cell))
+            return
+        }
+        if (inGlobalCell(g.type!!)) {
+            val st = irTypeOf(g.type!!)
+            val arr = out.temp(prog.types.arrayOf(g.type!!))
+            out.emit(IrUnary(arr, semStorageOp(Opcode.ArrayNew, g.type!!), out.constI32(1)).withSite(out.site()))
+            out.emit(IrStore(semStorageOp(Opcode.ArrayStore, g.type!!), arr, IrOperand.imm(IrIntImm(0L)), out.coerce(v, st)))
+            out.emit(IrGlobalStore(irOp(Opcode.GlobalStore, TypeKind.Ref), g.ir(), arr))
+            return
+        }
+        emitGlobalStore(g, v)
+    }
+}

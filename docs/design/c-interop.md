@@ -214,7 +214,7 @@ return-truncation rules are tested. Kit has no `Float` type yet.
 **Struct layout (Stage 3a).** Structs follow C rules: fields in declaration order, each aligned to
 its size, explicit `@FieldOffset`s under `@StructLayout(LayoutKind.Explicit)`, alignment equal to the
 widest field, and size rounded up to alignment (`layoutStruct` in
-[SemaStructLayout.kit](../../compiler/sema/SemaStructLayout.kit)). `sizeOf<S>()` and `alignOf<S>()`
+[SemaStructLayout.kit](../../compiler/frontend/sema/SemaStructLayout.kit)). `sizeOf<S>()` and `alignOf<S>()`
 return `Long` for non-generic structs; a generic struct's layout varies per instantiation, so the
 call is rejected at check time. Tests: [StructsLanguageTest.kit](../../tests/language/StructsLanguageTest.kit)
 (`sizeOfAndAlignOfFollowCLayout`, `sizeOfDrivesNativeBufferViews`). Field access through

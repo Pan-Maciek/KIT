@@ -6,13 +6,6 @@ import kit.io.*
 import kit.json.*
 import kit.project.*
 
-// Why a program could not be compiled, linked or loaded: the complete message for the
-// user. The lower layers (`ProjectError`, `ImageError`, `LinkError`, `ExeError`) are caught
-// where their message gets its context, such as the path of the file that was read.
-// `diags` holds the source diagnostics of a parse or check failure (for `kit check --json`),
-// and is null for the others.
-error class CompileError(val message: String, val diags: Diagnostics?)
-
 // A linked and verified program, as a model and as the bytes of its image.
 class CompiledImage {
     val image: ImgImage

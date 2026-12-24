@@ -1,8 +1,14 @@
-# The self-hosted compiler and the `kit` CLI. The build compiles this project
-# with the bootstrap seed (cmake/build_kit.cmake).
+# The `kit` CLI: command orchestration over the compiler's projects. The build compiles this
+# project with the bootstrap seed (cmake/build_kit.cmake).
 [module]
 name = "kit"
 version = "0.1.0"
 kind = "app"
-sources = ["."]
+sources = ["cli", "daemon", "entry"]
 
+[dependencies]
+kit-common = { path = "common" }
+kit-ir = { path = "ir" }
+kit-image = { path = "image" }
+kit-frontend = { path = "frontend" }
+kit-tooling = { path = "tooling" }

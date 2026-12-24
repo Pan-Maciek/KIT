@@ -36,12 +36,17 @@ suites = []
 paths = ["tools/", "Makefile", "tests/tooling/check_docs_test.py", "tests/tooling/land_test.py"]
 suites = ["scripts"]
 
+# Every layer of the compiler builds on it.
+[area.common]
+paths = ["compiler/common/"]
+suites = ["unit", "image", "language", "diagnostics", "verify", "compiler", "examples"]
+
 [area.sema]
-paths = ["compiler/sema/", "compiler/syntax/", "compiler/typed/", "compiler/Diag.kit"]
+paths = ["compiler/frontend/sema/", "compiler/frontend/syntax/", "compiler/frontend/typed/"]
 suites = ["unit", "language", "diagnostics", "compiler", "examples"]
 
 [area.lowering]
-paths = ["compiler/lowering/", "compiler/ir/"]
+paths = ["compiler/frontend/lowering/", "compiler/ir/"]
 suites = ["unit", "language", "verify", "compiler", "examples"]
 
 [area.image]
@@ -49,12 +54,12 @@ paths = ["compiler/image/", "src/image/", "tests/compiler/image_", "tests/image/
 suites = ["unit", "image", "verify", "compiler"]
 
 [area.verify]
-paths = ["compiler/verify/", "compiler/effects/", "compiler/regions/", "tests/verify/", "tests/effects/",
+paths = ["compiler/image/verify/", "compiler/image/effects/", "compiler/image/regions/", "tests/verify/", "tests/effects/",
   "tests/regions/", "tests/expected/verify.out", "tests/expected/effects.out"]
 suites = ["verify", "compiler"]
 
 [area.lsp]
-paths = ["compiler/lsp/", "compiler/analysis/", "compiler/fmt/", "tests/tooling/"]
+paths = ["compiler/tooling/", "tests/tooling/"]
 suites = ["tooling", "compiler"]
 
 [area.daemon]
@@ -66,7 +71,7 @@ paths = ["compiler/cli/", "compiler/entry/", "src/cli/", "tests/unified_cli.cmak
 suites = ["cli", "projects", "tooling", "compiler"]
 
 [area.project]
-paths = ["compiler/project/", "tests/project/", "tests/data/projects/", "templates/"]
+paths = ["compiler/tooling/project/", "tests/project/", "tests/data/projects/", "templates/"]
 suites = ["projects", "compiler"]
 
 [area.runtime]

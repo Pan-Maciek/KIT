@@ -1,0 +1,102 @@
+// Visiting the children of syntax nodes (the typed tree's walker is typed/TypedWalk.kit).
+
+import kit.core.*
+
+// Calls `expr` with each expression and `stmt` with each statement directly inside `e`, in the order written. Only
+// what the parser wrote: the calls the checker records for a node (operators, templates, defaults) are not children.
+// The `when` is the function's value and has no catch-all, so a new kind of node does not compile until listed here.
+fun forEachChild(e: Expr, expr: (Expr) -> Unit, stmt: (Stmt) -> Unit): Unit =
+    when (e) {
+        is UnaryExpr -> expr(e.operand)
+        is BinaryExpr -> {
+            expr(e.lhs)
+            expr(e.rhs)
+        }
+        is ChainExpr -> for (x in e.operands) expr(x)
+        is IncDecExpr -> expr(e.target)
+        is CallExpr -> for (a in e.args) expr(a)
+        is InvokeExpr -> {
+            expr(e.target)
+            for (a in e.args) expr(a)
+        }
+        is MemberCallExpr -> {
+            expr(e.receiver)
+            for (a in e.args) expr(a)
+        }
+        is MemberExpr -> expr(e.receiver)
+        is TupleExpr -> for (x in e.elems) expr(x)
+        is ObjectLitExpr -> for (f in e.fields) optional(f.value, expr)
+        is IndexExpr -> {
+            expr(e.target)
+            for (x in e.args) expr(x)
+        }
+        is NotNullExpr -> expr(e.operand)
+        is ElvisExpr -> {
+            expr(e.lhs)
+            expr(e.rhs)
+        }
+        is IsExpr -> expr(e.operand)
+        is CastExpr -> expr(e.operand)
+        is RangeExpr -> {
+            expr(e.start)
+            expr(e.end)
+            optional(e.step, expr)
+        }
+        is IfExpr -> {
+            expr(e.cond)
+            expr(e.thenBranch)
+            optional(e.elseBranch, expr)
+        }
+        is WhenExpr -> {
+            optional(e.subject, expr)
+            optionalStmt(e.subjectVar, stmt)
+            for (branch in e.branches) {
+                for (cond in branch.conds) optional(cond.expr, expr)
+                expr(branch.body)
+            }
+        }
+        is BlockExpr -> for (s in e.stmts) stmt(s)
+        is LambdaExpr -> expr(e.body)
+        is ReturnExpr -> optional(e.value, expr)
+        is ThrowExpr -> expr(e.value)
+        is TryBlockExpr -> {
+            expr(e.body)
+            for (clause in e.catches) expr(clause.body)
+        }
+        is TryExpr -> {
+            expr(e.operand)
+            optional(e.handler, expr)
+        }
+        is TemplateExpr -> for (p in e.parts) expr(p)
+        is IntLitExpr, is DoubleLitExpr, is BoolLitExpr, is StringLitExpr, is CharLitExpr, is NullLitExpr -> {}
+        is NameExpr, is ThisExpr, is TempExpr, is TypeRefExpr -> {}
+        is BreakExpr, is ContinueExpr -> {}
+    }
+
+// The same for a statement, which holds only expressions.
+fun forEachChild(s: Stmt, expr: (Expr) -> Unit): Unit =
+    when (s) {
+        is ExprStmt -> expr(s.expr)
+        is VarDeclStmt -> expr(s.init)
+        is DestructureStmt -> expr(s.init)
+        is AssignStmt -> {
+            expr(s.target)
+            expr(s.value)
+        }
+        is WhileStmt -> {
+            expr(s.cond)
+            expr(s.body)
+        }
+        is ForStmt -> {
+            expr(s.iterable)
+            expr(s.body)
+        }
+    }
+
+private fun optional(e: Expr?, expr: (Expr) -> Unit) {
+    if (e != null) expr(e)
+}
+
+private fun optionalStmt(s: Stmt?, stmt: (Stmt) -> Unit) {
+    if (s != null) stmt(s)
+}

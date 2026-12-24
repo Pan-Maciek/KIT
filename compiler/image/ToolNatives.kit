@@ -58,7 +58,7 @@ private external fun rtRunTest(
     gcStress: Boolean
 ): Array<UByte>?
 
-internal fun toolSelfExePath(): String {
+fun toolSelfExePath(): String {
     val raw = rtSelfExePath()
     return try? stringFromBytes(raw, raw.size) ?: ""
 }
@@ -68,23 +68,23 @@ internal fun toolFileSize(path: String): Long {
     return rtFileSize(p, p.size)
 }
 
-internal fun toolReadFileRange(path: String, offset: Long, len: Int): Array<UByte>? {
+fun toolReadFileRange(path: String, offset: Long, len: Int): Array<UByte>? {
     val p = path.toByteArray()
     return rtReadFileRange(p, p.size, offset, len)
 }
 
-internal fun toolWriteFileAtomic(path: String, data: ReadOnlyArray<UByte>, mode: Int): String? {
+fun toolWriteFileAtomic(path: String, data: ReadOnlyArray<UByte>, mode: Int): String? {
     val p = path.toByteArray()
     val err = rtWriteFileAtomic(p, p.size, data, data.size, mode) ?: return null
     return try? stringFromBytes(err, err.size) ?: "writeFileAtomic failed"
 }
 
-internal fun toolMakeDirectories(path: String): Boolean {
+fun toolMakeDirectories(path: String): Boolean {
     val p = path.toByteArray()
     return rtMakeDirectories(p, p.size)
 }
 
-internal fun toolPrecompile(kimg: ReadOnlyArray<UByte>): Array<UByte>? =
+fun toolPrecompile(kimg: ReadOnlyArray<UByte>): Array<UByte>? =
     rtPrecompile(kimg, kimg.size)
 
 // `toolRunImage` flag bits (1 gc-stress, 2 gc-stats, 4 gc log, 8 jit log).
@@ -98,10 +98,10 @@ enum flags RunFlags : Byte {
     fun has(bit: RunFlags): Boolean = (this and bit) == bit
     fun code(): Int = this.raw.toInt()
 }
-internal val noRunFlags = 0 as RunFlags
-internal fun runFlagsOf(code: Int): RunFlags = code as RunFlags
+val noRunFlags = 0 as RunFlags
+fun runFlagsOf(code: Int): RunFlags = code as RunFlags
 
-internal fun toolRunImage(
+fun toolRunImage(
     kimg: ReadOnlyArray<UByte>,
     entry: String,
     args: ArrayList<String>,
@@ -123,7 +123,7 @@ internal fun toolRunImage(
     )
 }
 
-internal fun toolRunTest(kimg: ReadOnlyArray<UByte>, testName: String, gcStress: Boolean): String? {
+fun toolRunTest(kimg: ReadOnlyArray<UByte>, testName: String, gcStress: Boolean): String? {
     val t = testName.toByteArray()
     val err = rtRunTest(kimg, kimg.size, t, t.size, gcStress) ?: return null
     return try? stringFromBytes(err, err.size) ?: "test failed"
@@ -138,14 +138,14 @@ private external fun rtRemoveTree(path: ReadOnlyArray<UByte>, pathLen: Int): Boo
 @Native("kit.rt.hostIsApple")
 private external fun rtHostIsApple(): Boolean
 
-internal fun toolMakeTempDirectory(): String? {
+fun toolMakeTempDirectory(): String? {
     val raw = rtMakeTempDirectory() ?: return null
     return try? stringFromBytes(raw, raw.size)
 }
 
-internal fun toolRemoveTree(path: String) {
+fun toolRemoveTree(path: String) {
     val p = path.toByteArray()
     rtRemoveTree(p, p.size)
 }
 
-internal fun toolHostIsApple(): Boolean = rtHostIsApple()
+fun toolHostIsApple(): Boolean = rtHostIsApple()

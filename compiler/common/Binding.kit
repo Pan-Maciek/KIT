@@ -1,0 +1,7 @@
+// How a function without a Kit body is implemented.
+
+import kit.core.*
+
+enum class BindingKind(val annotation: String, val text: String) {
+    None("", ""), Native("Native", "native"), C("C", "c"), Intrinsic("Intrinsic", "intrinsic")
+}

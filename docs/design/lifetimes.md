@@ -123,7 +123,7 @@ region information (see [verification boundary](#verification-boundary)).
 Today:
 
 - The verifier checks memory safety, operand and pointee types, and byref definite assignment
-  ([VerifyFunction](../../compiler/verify/VerifyFunction.kit)). It rejects every byref return.
+  ([VerifyFunction](../../compiler/image/verify/VerifyFunction.kit)). It rejects every byref return.
   Readonly construction is enforced by sema, not the verifier. Nothing in the verifier reasons about
   regions.
 - A byref in an image records only its element type, with no origin

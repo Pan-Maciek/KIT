@@ -675,9 +675,9 @@ fun tooling_fmt_diff() {
 @Test
 fun tooling_fmt_repo_corpus() {
     for (path in arrayOf(
-        "compiler/Diag.kit", "compiler/syntax/SourceText.kit", "compiler/fmt/Doc.kit",
-        "compiler/fmt/Formatter.kit", "std/kit/json/Json.kit", "std/kit/io/IO.kit",
-        "compiler/project/Project.kit"
+        "compiler/common/Diag.kit", "compiler/common/SourceText.kit", "compiler/tooling/fmt/Doc.kit",
+        "compiler/tooling/fmt/Formatter.kit", "std/kit/json/Json.kit", "std/kit/io/IO.kit",
+        "compiler/tooling/project/Project.kit"
     )) {
         checkInvariants(path, try! readFileText(path), false)
     }

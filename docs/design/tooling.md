@@ -56,7 +56,7 @@ cheap in tokens for LLMs, so the formatter removes vertical bloat, redundant syn
 - **Transport:** LSP JSON-RPC 2.0 over stdio with `Content-Length` framing, built on `std/kit/json` and the
   stdin/flush natives.
 - **Workspace and overlays.** Open documents live in an in-memory map (`didOpen`/`didChange`/`didClose`).
-  Project context comes from [compiler/project/Project.kit](../../compiler/project/Project.kit) (enclosing `kit.toml`,
+  Project context comes from [compiler/tooling/project/Project.kit](../../compiler/tooling/project/Project.kit) (enclosing `kit.toml`,
   compiled with `--with-tests`). Scratch files fall back to a standalone file plus bundled `std`.
 - **Cost model.** Each edit re-lexes, re-parses, and re-checks the project plus `std` (about 80 ms for a
   scratch file, about 700 ms for `compiler/`). The checker annotates the AST in place, so a tree cannot be

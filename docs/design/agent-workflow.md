@@ -53,7 +53,7 @@ seed and breaking APIs, which need the user's approval. The command enforces thi
 
 ## Related tests
 
-For now [tools/land_suites.toml](../../tools/land_suites.toml) maps folders to suites (`compiler/lsp/` to `tooling`, `src/jit/` to the JIT cases). A path without an
+For now [tools/land_suites.toml](../../tools/land_suites.toml) maps folders to suites (`compiler/tooling/lsp/` to `tooling`, `src/jit/` to the JIT cases). A path without an
 entry selects a broad default. Docs-only changes run only `tools/check_docs.py`. Recorded
 [related tests](live-sessions.md#running-code) replace the table later.
 

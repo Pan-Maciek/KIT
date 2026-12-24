@@ -5,7 +5,7 @@ Scans every Markdown file git tracks or has staged (skipping generated/vendored 
 them outside a git checkout, but never someone's untracked notes in one) for
 relative links and images, verifies that targets exist, and checks heading anchors.
 Also verifies that every `.kit` source under `compiler/` is covered by the `sources`
-roots in `compiler/kit.toml` and that its path dependencies have manifests.
+roots of `compiler/kit.toml` or of a path dependency, and that dependencies have manifests.
 """
 
 from __future__ import annotations
@@ -190,36 +190,42 @@ def check_markdown() -> list[str]:
 
 
 def compiler_manifest_errors() -> list[str]:
+    """The compiler's projects: its root manifest and the path dependencies reached from it."""
     errors: list[str] = []
-    manifest = ROOT / "compiler" / "kit.toml"
-    data = tomllib.loads(manifest.read_text(encoding="utf-8"))
-    module = data.get("module", {})
-    sources = module.get("sources", ["."])
-    if not isinstance(sources, list) or not sources:
-        return ["compiler/kit.toml: [module] sources must be a non-empty list"]
-    roots = [(manifest.parent / src).resolve() for src in sources]
-    for root in roots:
-        if not root.is_dir():
-            errors.append(f"compiler/kit.toml: source root does not exist: {root.relative_to(ROOT)}")
-
-    def covered(path: Path) -> bool:
-        return any(path == root or root in path.parents for root in roots)
+    roots: list[Path] = []
+    pending = [ROOT / "compiler"]
+    seen: set[Path] = set()
+    while pending:
+        project = pending.pop().resolve()
+        if project in seen:
+            continue
+        seen.add(project)
+        manifest = project / "kit.toml"
+        name = manifest.relative_to(ROOT)
+        data = tomllib.loads(manifest.read_text(encoding="utf-8"))
+        sources = data.get("module", {}).get("sources", ["."])
+        if not isinstance(sources, list) or not sources:
+            errors.append(f"{name}: [module] sources must be a non-empty list")
+            continue
+        for src in sources:
+            root = (project / src).resolve()
+            if root.is_dir():
+                roots.append(root)
+            else:
+                errors.append(f"{name}: source root does not exist: {src}")
+        for dep, spec in data.get("dependencies", {}).items():
+            if not isinstance(spec, dict) or "path" not in spec:
+                continue
+            target = project / spec["path"]
+            if (target / "kit.toml").is_file():
+                pending.append(target)
+            else:
+                errors.append(f"{name}: dependency '{dep}' has no kit.toml at {spec['path']}")
 
     for kfile in sorted((ROOT / "compiler").rglob("*.kit")):
-        if not covered(kfile.resolve()):
-            errors.append(
-                f"compiler/kit.toml: source not covered by sources: {kfile.relative_to(ROOT)}"
-            )
-
-    deps = data.get("dependencies", {})
-    for name, spec in deps.items():
-        if not isinstance(spec, dict) or "path" not in spec:
-            continue
-        dep_dir = (manifest.parent / spec["path"]).resolve()
-        if not (dep_dir / "kit.toml").is_file():
-            errors.append(
-                f"compiler/kit.toml: dependency '{name}' has no kit.toml at {dep_dir.relative_to(ROOT)}"
-            )
+        path = kfile.resolve()
+        if not any(root == path or root in path.parents for root in roots):
+            errors.append(f"compiler/kit.toml: source not covered by any project: {kfile.relative_to(ROOT)}")
     return errors
 
 

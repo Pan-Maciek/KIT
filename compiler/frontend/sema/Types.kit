@@ -1,0 +1,332 @@
+import kit.collection.*
+import kit.core.*
+
+// Types are interned by TypeContext, so equal types are identical objects
+// and `===` compares them; `==` is what interning uses to find them.
+// `kind` says which type it is; the payload of a compound kind is in the
+// subclass for it.
+// What is computed once for a type.
+class TypeCache {
+    var ir: IrType? = null
+    var twin: SemType? = null
+}
+
+sealed trait SemType {
+    val id: Int
+    val kind: SemTypeKind
+    val nullable: Boolean
+    val cache: TypeCache
+    var irCache: IrType?  // irTypeOf(this), computed on first use (types are interned)
+        get() = cache.ir
+        set(v) { cache.ir = v }
+    // This type with the other nullability, once TypeContext has made it.
+    var twin: SemType?
+        get() = cache.twin
+        set(v) { cache.twin = v }
+
+    // Same type; compound kinds also compare their payload.
+    operator fun equals(other: SemType): Boolean = kind == other.kind && nullable == other.nullable
+    override fun hashCode(): ULong = kind.ordinal.toULong() * 2uL + (if (nullable) 1uL else 0uL)
+
+    final fun isKind(k: SemTypeKind): Boolean = kind == k
+    final fun isError(): Boolean = kind == SemTypeKind.Error
+    final fun isNothing(): Boolean = kind == SemTypeKind.Nothing
+    final fun isUnit(): Boolean = kind == SemTypeKind.Unit
+
+    // Types with arithmetic. The narrow integers (Int8, UInt8, Short, UShort)
+    // only compare and convert.
+    final fun isNumeric(): Boolean = isIntegral() || (!nullable && kind == SemTypeKind.Double)
+
+    // A `NativeBuffer` or `NativeBuffer?`, which @C parameters borrow as its payload pointer (null passes NULL).
+    final fun isBorrowedBuffer(): Boolean {
+        val c = this
+        return c is ClassType && c.cls.irBase() == "[std]NativeBuffer"
+    }
+
+    // A `scoped struct` (or `scoped struct?`): it stays in the frame that made it.
+    final fun isScoped(): Boolean {
+        val c = this
+        if (c is ArrayType) return c.scoped
+        return c is StructType && c.cls.decl.scopedLoc != null
+    }
+
+    // A reference to an object in an arena or frame, never traced: a `scoped class` or a `ScopedArray`, or `?` of
+    // one.
+    final fun isRegionRef(): Boolean {
+        val c = this
+        if (c is ArrayType) return c.scoped
+        return c is StructType && c.cls.decl.isReference
+    }
+
+    // A type that would store a scoped value elsewhere: an optional, array or function type over one.
+    // (Type arguments are checked where generics are instantiated.)
+    final fun embedsScoped(): Boolean {
+        val c = this
+        if (c is StructType) return c.nullable && c.isScoped() && !c.isRegionRef()
+        if (c is ArrayType) return !c.scoped && (c.elem.isScoped() || c.elem.embedsScoped())
+        if (c is FuncType) {
+            for (p in c.params) if (p.isScoped() || p.embedsScoped()) return true
+            return c.ret.isScoped() || c.ret.embedsScoped()
+        }
+        return false
+    }
+
+    final fun isNativePointer(): Boolean {
+        val c = this
+        return c is ClassType && c.cls.irBase() == "[std]NativePtr"
+    }
+
+    // Arithmetic uses the carrier. Even Int3 supports arithmetic, unlike Int8.
+    final fun isIntegral(): Boolean = !nullable && kind.integerBits >= 32
+    final fun isNarrowInt(): Boolean = !nullable && kind.isNarrowInt()
+    final fun isInteger(): Boolean = !nullable && kind.integerBits != 0
+    final fun isUnsigned(): Boolean = kind.unsigned
+    final fun isPrimitiveKind(): Boolean = kind.storageBytes() != 0
+
+    // Logical precision for range checks and packed fields, independent of the carrier.
+    fun integerBits(): Int = kind.integerBits
+    fun storageBytes(): Int = kind.storageBytes()
+
+    // Integer bounds cover widths 1 through 64. Use unsigned magnitudes for Long.MIN_VALUE.
+    final fun integerMin(): Long = if (isUnsigned()) 0L else -1L shl (integerBits() - 1)
+
+    final fun integerMax(): ULong {
+        val mask = (-1L ushr (64 - integerBits())).toULong()
+        return if (isUnsigned()) mask else mask shr 1
+    }
+
+    final fun fitsInteger(magnitude: ULong, negative: Boolean): Boolean =
+        if (negative) magnitude <= 0uL - integerMin().toULong() else magnitude <= integerMax()
+
+    fun isRef(): Boolean = false
+
+    final fun isParam(): Boolean = kind == SemTypeKind.Param
+
+    // An unbounded type parameter or its `?`: may be a primitive at run time.
+    fun isOpaqueParam(): Boolean = false
+
+    final fun isNullablePrimitive(): Boolean = nullable && isPrimitiveKind()
+
+    // Absence is not a null reference: `Int?`, `P?` of a struct, and `T?` of an unbounded T.
+    final fun isValueOptional(): Boolean =
+        nullable && (isPrimitiveKind() || (kind == SemTypeKind.Struct && !isRegionRef()) || isOpaqueParam())
+
+    final fun hasValue(): Boolean =
+        isPrimitiveKind() || isRef() || kind == SemTypeKind.Param || kind == SemTypeKind.Struct || isRegionRef()
+
+    // A struct value; `P?` is an optional one, not a struct.
+    final fun isStruct(): Boolean = kind == SemTypeKind.Struct && !nullable
+
+    // The name without the nullability mark.
+    fun baseName(): String
+
+    fun name(): String = if (nullable) "${baseName()}?" else baseName()
+}
+
+// An integer with narrower logical precision than its arithmetic carrier.
+// Keep width in interning so distinct widths never become implicitly assignable.
+class WidthType(val id: Int, val kind: SemTypeKind, val width: Int, val nullable: Boolean) : SemType {
+    val cache: TypeCache = TypeCache()
+    override operator fun equals(other: SemType): Boolean =
+        other is WidthType && kind == other.kind && width == other.width && nullable == other.nullable
+    override fun hashCode(): ULong = (kind.ordinal.toULong() * 64uL + width.toULong()) * 2uL + (if (nullable) 1uL else 0uL)
+    override fun baseName(): String = if (isUnsigned()) "UInt$width" else "Int$width"
+
+    override fun integerBits(): Int = width
+    override fun storageBytes(): Int = storageBits(width) / 8
+}
+
+// A type without a payload: a primitive, String, null, Unit, Nothing or Error.
+class SimpleType(val id: Int, val kind: SemTypeKind, val nullable: Boolean) : SemType {
+    val cache: TypeCache = TypeCache()
+    override operator fun equals(other: SemType): Boolean =
+        other is SimpleType && kind == other.kind && nullable == other.nullable
+    override fun hashCode(): ULong = kind.ordinal.toULong() * 2uL + (if (nullable) 1uL else 0uL)
+    override fun isRef(): Boolean =
+        kind == SemTypeKind.String || kind == SemTypeKind.Null || kind == SemTypeKind.Any
+
+    override fun baseName(): String = kind.sourceName
+
+    // `null`'s type is nullable, but its name already says so.
+    override fun name(): String =
+        if (nullable && kind != SemTypeKind.Null) "${baseName()}?" else baseName()
+}
+
+// The type of `a..b`; only for `for` loops and `in` checks.
+class RangeType(val id: Int, val elem: SemType) : SemType {
+    val cache: TypeCache = TypeCache()
+    val kind: SemTypeKind = SemTypeKind.Range
+    val nullable: Boolean = false
+    override operator fun equals(other: SemType): Boolean = other is RangeType && elem === other.elem
+    override fun hashCode(): ULong = elem.hashCode() * 31uL + kind.ordinal.toULong()
+
+    override fun baseName(): String = when (elem.kind) {
+        SemTypeKind.Long -> "LongRange"
+        SemTypeKind.Char -> "CharRange"
+        SemTypeKind.UInt -> "UIntRange"
+        SemTypeKind.ULong -> "ULongRange"
+        else -> "IntRange"
+    }
+}
+
+// A class, or an error set: the root `Error` narrowed to `errors`, its members in
+// declaration order (null: not a set), together with whatever the error
+// parameters `errorParams` stand for. A set of one error written out is that
+// error's class; one that stands in for an error parameter stays a set (see
+// TypeContext.erasedUnion). `errors` and `errorParams` both empty: `{}`.
+class ClassType(
+    val id: Int, val cls: ClassSym, val nullable: Boolean, val errors: ArrayList<ClassSym>?,
+    val errorParams: ArrayList<TypeParamSym>
+) : SemType {
+    val cache: TypeCache = TypeCache()
+    val kind: SemTypeKind = SemTypeKind.Class
+    // The name of the first `error set` declared with these members, for diagnostics.
+    var setName = ""
+
+    override operator fun equals(other: SemType): Boolean =
+        other is ClassType && cls === other.cls && nullable == other.nullable && sameMembers(other)
+    override fun hashCode(): ULong {
+        var h = cls.hashCode() * 31uL + (if (nullable) 1uL else 0uL)
+        val es = errors
+        if (es != null) for (e in es) h = h * 31uL + e.hashCode()
+        for (p in errorParams) h = h * 31uL + p.hashCode()
+        return h
+    }
+
+    private fun sameMembers(other: ClassType): Boolean {
+        val a = errors
+        val b = other.errors
+        if (a == null || b == null) return a == null && b == null
+        if (a.size() != b.size() || errorParams.size() != other.errorParams.size()) return false
+        for (i in 0..<a.size()) if (a[i] !== b[i]) return false
+        for (i in 0..<errorParams.size()) if (errorParams[i] !== other.errorParams[i]) return false
+        return true
+    }
+
+    override fun isRef(): Boolean = true
+    override fun baseName(): String {
+        val es = errors ?: return cls.prettyName()
+        if (errorParams.isEmpty()) {
+            if (!setName.isEmpty()) return setName
+            if (es.isEmpty()) return "{}"
+            return if (es.size() == 1) es[0].prettyName() else errorListText(es)
+        }
+        if (es.isEmpty() && errorParams.size() == 1) return errorParams[0].name
+        val sb = StringBuilder()
+        sb.append("{ ")
+        for (i in 0..<es.size()) {
+            if (i > 0) sb.append(", ")
+            sb.append(es[i].prettyName())
+        }
+        for (i in 0..<errorParams.size()) {
+            if (i > 0 || !es.isEmpty()) sb.append(", ")
+            sb.append(errorParams[i].name)
+        }
+        sb.append(" }")
+        return sb.toString()
+    }
+}
+
+// A struct: a value type; `P?` is an optional one. Its fields and methods are
+// those of `cls`.
+class StructType(val id: Int, val cls: ClassSym, val nullable: Boolean) : SemType {
+    val cache: TypeCache = TypeCache()
+    val kind: SemTypeKind = SemTypeKind.Struct
+    override operator fun equals(other: SemType): Boolean =
+        other is StructType && cls === other.cls && nullable == other.nullable
+    override fun hashCode(): ULong = cls.hashCode() * 31uL + if (nullable) 8uL else 7uL
+    override fun baseName(): String = cls.prettyName()
+}
+
+// `Array<T>`, `ImmutableArray<T>` or `ReadOnlyArray<T>`: one object layout.
+// ReadOnly is the supertype of the other two; no object has it as its type.
+// `scoped`: `ScopedArray<T>`, mutable like `Array`, with its elements in an arena.
+class ArrayType(val id: Int, val elem: SemType, val arrayKind: ArrayKind, val nullable: Boolean, val scoped: Boolean)
+    : SemType {
+    val cache: TypeCache = TypeCache()
+    val kind: SemTypeKind = SemTypeKind.Array
+    override operator fun equals(other: SemType): Boolean =
+        other is ArrayType && elem === other.elem && arrayKind == other.arrayKind && nullable == other.nullable &&
+            scoped == other.scoped
+    override fun hashCode(): ULong = (elem.hashCode() * 31uL + arrayKind.ordinal.toULong()) * 31uL + (if (nullable) 3uL else 2uL) + (if (scoped) 7uL else 0uL)
+
+    override fun isRef(): Boolean = !scoped
+
+    override fun baseName(): String = "${typeName()}<${elem.name()}>"
+
+    fun typeName(): String = if (scoped) "ScopedArray" else arrayKind.typeName
+}
+
+// `errors`: the error type of `(P) -> E!R`, null if the function cannot fail.
+class FuncType(val id: Int, val params: ArrayList<SemType>, val ret: SemType, val nullable: Boolean, val errors: SemType?)
+    : SemType {
+    val cache: TypeCache = TypeCache()
+    val kind: SemTypeKind = SemTypeKind.Func
+    override operator fun equals(other: SemType): Boolean =
+        other is FuncType && ret === other.ret && nullable == other.nullable && params == other.params &&
+            sameErrors(other.errors)
+    override fun hashCode(): ULong {
+        var h = (params.hashCode() * 31uL + ret.hashCode()) * 31uL + (if (nullable) 1uL else 0uL)
+        val e = errors
+        if (e != null) h = h * 31uL + e.hashCode()
+        return h
+    }
+
+    private fun sameErrors(other: SemType?): Boolean {
+        val e = errors
+        if (e == null || other == null) return e == null && other == null
+        return e === other
+    }
+
+    override fun isRef(): Boolean = true
+
+    override fun baseName(): String {
+        val sb = StringBuilder()
+        sb.append("(")
+        for (i in 0..<params.size()) {
+            if (i > 0) sb.append(", ")
+            sb.append(params[i].name())
+        }
+        sb.append(") -> ")
+        val e = errors
+        if (e != null) sb.append(e.name()).append("!")
+        sb.append(ret.name())
+        return sb.toString()
+    }
+
+    override fun name(): String = if (nullable) "(${baseName()})?" else baseName()
+}
+
+// A type parameter of a generic class or function.
+class ParamType(val id: Int, val tp: TypeParamSym, val nullable: Boolean) : SemType {
+    val cache: TypeCache = TypeCache()
+    val kind: SemTypeKind = SemTypeKind.Param
+    override operator fun equals(other: SemType): Boolean =
+        other is ParamType && tp === other.tp && nullable == other.nullable
+    override fun hashCode(): ULong = tp.hashCode() * 31uL + (if (nullable) 1uL else 0uL)
+
+    // Known to be a reference only if bounded.
+    override fun isRef(): Boolean = tp.bound != null
+    override fun isOpaqueParam(): Boolean = tp.bound == null
+    override fun baseName(): String = tp.name
+}
+
+// A built-in read-only property on a non-class type (shared by sema, assignment and completion).
+class BuiltinProp(
+    val owner: SemTypeKind,
+    val name: String,
+    val builtin: Builtin,
+    val typeKind: SemTypeKind
+)
+
+val kBuiltinProps = arrayOf(
+    BuiltinProp(SemTypeKind.String, "length", Builtin.StringLength, SemTypeKind.Int),
+    BuiltinProp(SemTypeKind.Char, "code", Builtin.CharCode, SemTypeKind.Int),
+    BuiltinProp(SemTypeKind.Array, "size", Builtin.ArraySize, SemTypeKind.Int),
+    BuiltinProp(SemTypeKind.Array, "lastIndex", Builtin.ArrayLastIndex, SemTypeKind.Int)
+)
+
+internal fun findBuiltinProp(owner: SemTypeKind, name: String): BuiltinProp? {
+    for (p in kBuiltinProps) if (p.owner == owner && p.name == name) return p
+    return null
+}

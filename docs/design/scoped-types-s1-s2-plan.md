@@ -32,7 +32,7 @@ need replanning around scoped classes. Decided: arenas hold no managed reference
   Do not use this metadata to authorize unsafe storage or trusted native code.
 
 Keep the single `compiler/kit.toml` project. Put canonical paths, finite origin sets, summaries
-and containment/substitution helpers in a dependency-light `compiler/regions/` leaf.
+and containment/substitution helpers in a dependency-light `compiler/image/regions/` leaf.
 `syntax/` owns AST and source spans. `contracts/` resolves lifetime clauses against sema
 symbols without involving a proof checker. `sema/` owns source diagnostics and attaches
 summaries to checked declarations. `lowering/` maps checked places and scopes to actual

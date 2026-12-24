@@ -30,7 +30,7 @@ A module image is a verified `kit::Module` serialized to bytes. The contract:
   *before* allocating, and links the result (`link_module` in [src/ir/link.cpp](../../src/ir/link.cpp)). A truncated or corrupt image
   yields an error (`corrupt image: ...`), never a crash or a huge allocation.
 - `load` does not type-check the code, and running a module requires that. The verifier is
-  written in Kit ([compiler/verify](../../compiler/verify)); `kit` runs it on image files it
+  written in Kit ([compiler/image/verify](../../compiler/image/verify)); `kit` runs it on image files it
   is given. The C++ loader alone is only for images that kit wrote and verified itself:
   the program in a built executable and the embedded `kit.kimg`. The checksum covers
   accidental damage to those.
@@ -224,7 +224,7 @@ builds: `u32 count`, then `count` entries of `{ u32 nameLen, u8[nameLen] utf8Nam
 One `u8` per function in function-table order, with no count or padding inside the section.
 Bits 0–5 indicate possible writes, mutable reads, identity-visible allocations, external
 interactions, traps and divergence. Bits 6–7 must be zero. The Kit reader checks the
-section length. After verifying the IR, the [verifier](../../compiler/verify/VerifyModule.kit)
+section length. After verifying the IR, the [verifier](../../compiler/image/verify/VerifyModule.kit)
 recomputes every byte. It rejects missing effect bits and nonzero reserved bits.
 Older producers can conservatively set extra known bits. Inspection and fresh
 emission use the recomputed masks. An absent section conveys no guarantees.
@@ -233,10 +233,10 @@ The native loader skips this extension.
 
 **Regions (kind 12)**
 Module parts carry no records. The final image link infers them
-([`inferImageRegions`](../../compiler/verify/VerifyRegions.kit)): one frame scope per function that
+([`inferImageRegions`](../../compiler/image/verify/VerifyRegions.kit)): one frame scope per function that
 needs a record, and the summary its body implies.
 Design: [scoped types S1/S2 plan](../design/scoped-types-s1-s2-plan.md) §2–3. It carries the lexical-scope
-evidence and function summaries that the [region verifier](../../compiler/verify/VerifyRegions.kit) checks.
+evidence and function summaries that the [region verifier](../../compiler/image/verify/VerifyRegions.kit) checks.
 Images and parts contain it **exactly once**, even when no function needs it (then
 `uv 0, uv 0, uv 0`). Unlike Effects it is kept in parts. The native loader skips the payload; the Kit
 reader checks structure and the verifier checks meaning, as for Effects.

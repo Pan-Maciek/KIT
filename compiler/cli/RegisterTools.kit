@@ -25,7 +25,7 @@ val docCmd: Command =
         .action { m -> cmdDoc(m.get(docAll), m.get(docJson), m.get(docPath), m.get(docQuery)) }
 
 private val fmtFix = flag("fix", "Apply safe semantic fixes before formatting")
-private val fmtCheck = flag("check", "Print each file that would change and exit 1 if any")
+private val fmtCheckFlag = flag("check", "Print each file that would change and exit 1 if any")
 private val fmtDiff = flag("diff", "Print unified diffs instead of writing")
 private val fmtStdin = flag("stdin", "Read standard input and write the result to standard output")
 private val fmtStdout = flag("stdout", "Print one file to standard output without writing it")
@@ -39,13 +39,13 @@ private val fmtPaths =
 
 val fmtCmd: Command =
     Command("fmt", "Format .kit files in place (default: the project or the working directory)")
-        .args(arrayOf(fmtFix, fmtCheck, fmtDiff, fmtStdin, fmtStdout, fmtPaths))
+        .args(arrayOf(fmtFix, fmtCheckFlag, fmtDiff, fmtStdin, fmtStdout, fmtPaths))
         .example("kit fmt --check")
         .example("kit fmt --diff src/Main.kit")
         .example("kit fmt --stdin")
         .action { m ->
             cmdFmt(
-                m.get(fmtCheck), m.get(fmtDiff), m.get(fmtStdin), m.get(fmtStdout), m.get(fmtFix),
+                m.get(fmtCheckFlag), m.get(fmtDiff), m.get(fmtStdin), m.get(fmtStdout), m.get(fmtFix),
                 m.get(fmtPaths)
             )
         }

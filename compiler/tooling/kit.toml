@@ -1,0 +1,12 @@
+# Editor and project services: analysis, formatting, the language server and project loading.
+[module]
+name = "kit-tooling"
+version = "0.1.0"
+kind = "library"
+sources = ["."]
+
+[dependencies]
+kit-common = { path = "../common" }
+kit-ir = { path = "../ir" }
+kit-image = { path = "../image" }
+kit-frontend = { path = "../frontend" }

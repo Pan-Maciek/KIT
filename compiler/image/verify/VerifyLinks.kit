@@ -1,0 +1,365 @@
+// A struct with a `ptr` field (a link) lives only in an arena. A link may join only two objects of the
+// same region, so what is loaded through one is in that region too, and nothing can point at a
+// shorter-lived object. The dataflow follows which regions the object of each `ptr` register may be in.
+//
+// A function whose parameter `$arena` is an arena allocates there for its caller. It may return a pointer,
+// and may ask its callers to pass objects of one region (of that arena, too). What each function returns and
+// asks is found as a fixed point over the whole program; only a direct call can meet it, so a closure or a
+// trait method has to link and return without help. The checker does the same on source (compiler/frontend/sema/SemaRegions.kit).
+
+import kit.collection.*
+import kit.core.*
+
+// Whether struct type `name` has a link field.
+fun isLinkedStruct(vc: VerifyContext, t: IrType): Boolean {
+    if (t !is IrStructType) return false
+    val si = vc.findStruct(t.base)
+    if (si < 0) return false
+    for (f in vc.img.structs[si].fields) if (f.type is IrPtrType) return true
+    return false
+}
+
+private val kRegionParam = "\$arena"
+
+// The index of the `$arena` parameter of `fn`, or -1.
+private fun arenaParam(fn: ImgFunction): Int {
+    for (i in 0..<fn.numParams) if (i < fn.regs.size() && fn.regs[i].name == kRegionParam) return i
+    return -1
+}
+
+// The regions a function can tell apart: one per parameter and capture (the caller's, unrelated to each
+// other), then these.
+private class Regions(val params: Int, captures: Int) {
+    val arena = params + captures  // the arena the function allocates in: all of one invocation last as long
+    val frame = arena + 1
+    val unknown = arena + 2
+    val count = arena + 3
+
+    fun capture(i: Int): Int = params + i
+}
+
+// What a caller needs to know. Regions are parameter indices, and `kSummaryArena` for the caller's arena.
+private val kSummaryArena = -1
+
+private class LinkSummary {
+    val result = ArrayList<Int>()
+    val groups = ArrayList<ArrayList<Int>>()
+
+    fun addResult(r: Int): Boolean {
+        if (r in result) return false
+        result.add(r)
+        return true
+    }
+
+    // Records that everything in `members` is in one region; true if that was not known.
+    fun join(members: ArrayList<Int>): Boolean {
+        if (members.size() < 2) return false
+        for (g in groups) {
+            var all = true
+            for (m in members) if (m !in g) all = false
+            if (all) return false
+        }
+        val merged = ArrayList<Int>()
+        for (m in members) if (m !in merged) merged.add(m)
+        var i = 0
+        while (i < groups.size()) {
+            var overlaps = false
+            for (m in groups[i]) if (m in merged) overlaps = true
+            if (overlaps) {
+                for (m in groups[i]) if (m !in merged) merged.add(m)
+                groups.removeAt(i)
+            } else i++
+        }
+        groups.add(merged)
+        return true
+    }
+}
+
+private fun isPtrReg(fn: ImgFunction, r: Int): Boolean = r in 0..<fn.regs.size() && fn.regs[r].type is IrPtrType
+
+private class LinkChecker(private val vc: VerifyContext) {
+    private val nfns = vc.img.functions.size()
+    private val summaries = ArrayList<LinkSummary>()
+    // Closure bodies and trait method implementations, which callers cannot help.
+    private val indirect = BitSet(vc.img.functions.size())
+    private var changed = false
+    private var reporting = false
+
+    private fun findIndirect() {
+        for (fi in 0..<nfns) {
+            val fn = vc.img.functions[fi]
+            if (!fn.captures.isEmpty()) indirect.set(fi)
+            for (b in fn.blocks) for (ins in b.instrs) if (ins.op == Opcode.ClosureNew) {
+                val callee = vc.fnInfos[fi].callCalleeIndices[ins.imm]
+                if (callee >= 0) indirect.set(callee)
+            }
+        }
+        for (c in vc.img.classes) for (impl in c.ifaceImpls) for (e in impl.entries) {
+            val fi = vc.resolveFn(e.impl)
+            if (fi >= 0) indirect.set(fi)
+        }
+        for (c in vc.img.classes) for (m in c.vdecls) if (!m.impl.isEmpty()) {
+            val fi = vc.resolveFn(m.impl)
+            if (fi >= 0) indirect.set(fi)
+        }
+    }
+
+    // Whether there is anything to follow: a pointer to link, to return or to pass to a function.
+    private fun relevant(fn: ImgFunction): Boolean {
+        if (fn.isExtern || fn.blocks.isEmpty()) return false
+        if (fn.ret is IrPtrType || arenaParam(fn) >= 0) return true
+        for (r in fn.regs) if (r.type is IrPtrType) return true
+        return false
+    }
+
+    fun run() {
+        for (i in 0..<nfns) summaries.add(LinkSummary())
+        findIndirect()
+        changed = true
+        while (changed) {
+            changed = false
+            for (fi in 0..<nfns) if (relevant(vc.img.functions[fi])) analyze(fi)
+        }
+        reporting = true
+        for (fi in 0..<nfns) {
+            val fn = vc.img.functions[fi]
+            if (!relevant(fn)) continue
+            vc.fn = fn
+            vc.fnIndex = fi
+            checkArenaOperands(fi)
+            if (arenaParam(fn) >= 0 && fi in indirect) {
+                vc.error("only a direct call can pass an arena, not a closure or a trait method")
+            }
+            analyze(fi)
+        }
+        vc.fn = null
+        vc.fnIndex = -1
+        vc.block = null
+        vc.instr = null
+    }
+
+    // The function a direct call names; -1 if this image does not have it, which only a module part allows.
+    private fun calleeOf(fi: Int, ins: ImgInstr): Int =
+        if (plainCall(ins.op) == Opcode.Call) vc.fnInfos[fi].callCalleeIndices[ins.imm] else -1
+
+    private fun isReserve(fn: ImgFunction, ins: ImgInstr): Boolean =
+        plainCall(ins.op) == Opcode.Call && (fn.calls[ins.imm].callee == "[std]Arena::reserve" ||
+            fn.calls[ins.imm].callee == "[std]Arena::reserveArray")
+
+    // In a function with `$arena`, everything is allocated there: its own objects and those of its callees.
+    private fun checkArenaOperands(fi: Int) {
+        val fn = vc.img.functions[fi]
+        val own = arenaParam(fn)
+        if (own < 0) return
+        for (b in fn.blocks) for (ins in b.instrs) {
+            if (ins.info.shape != Shape.Call) continue
+            var at = -1
+            if (isReserve(fn, ins)) at = 0
+            else {
+                val callee = calleeOf(fi, ins)
+                if (callee >= 0) at = arenaParam(vc.img.functions[callee])
+            }
+            val args = fn.calls[ins.imm].args
+            if (at >= 0 && at < args.size() && args[at] != own) {
+                vc.block = b
+                vc.instr = ins
+                vc.error("a function with '$kRegionParam' can only allocate in it")
+            }
+        }
+        vc.block = null
+        vc.instr = null
+    }
+
+    private fun linkStep(fi: Int, regions: Regions, ins: ImgInstr, state: ArrayList<BitSet>) {
+        val fn = vc.img.functions[fi]
+        if (ins.dst == kImgNoReg || !isPtrReg(fn, ins.dst)) return
+        val dst = state[ins.dst]
+        // The value moves, or is what a link or an element in the operand's region leads to.
+        if (ins.op == Opcode.Mov || ins.op == Opcode.NonNull || ins.op == Opcode.FieldLoad ||
+            ins.op == Opcode.ArrayLoad) {
+            if (isPtrReg(fn, ins.a)) {
+                if (ins.a != ins.dst) dst.copyFrom(state[ins.a])
+                return
+            }
+        }
+        val callee = if (ins.info.shape == Shape.Call) calleeOf(fi, ins) else -1
+        if (callee >= 0) {
+            val out = BitSet(regions.count)
+            val args = fn.calls[ins.imm].args
+            for (r in summaries[callee].result) {
+                if (r == kSummaryArena) out.set(regions.arena)
+                else if (r < args.size() && isPtrReg(fn, args[r])) joinBits(out, state[args[r]])
+                else out.set(regions.unknown)
+            }
+            dst.copyFrom(out)
+            return
+        }
+        dst.clearAll()
+        when (ins.op) {
+            Opcode.ConstNull, Opcode.Default -> {}
+            Opcode.PtrFrom -> dst.set(regions.arena)
+            Opcode.PtrLocal -> dst.set(regions.frame)
+            Opcode.ClosureCap -> dst.set(regions.capture(ins.imm))
+            else -> dst.set(regions.unknown)
+        }
+    }
+
+    // Whether everything in `set` is in one region, or can be if the caller sees to it, which is recorded.
+    private fun oneRegion(fi: Int, regions: Regions, set: BitSet): Boolean {
+        var count = 0
+        for (i in 0..<regions.count) if (i in set) count++
+        if (regions.frame in set || regions.unknown in set) return false
+        if (count <= 1) return true
+        val fn = vc.img.functions[fi]
+        if (fi in indirect) return false
+        val members = ArrayList<Int>()
+        for (i in 0..<regions.count) {
+            if (i !in set) continue
+            if (i == regions.arena) {
+                if (arenaParam(fn) < 0) return false
+                members.add(kSummaryArena)
+            } else if (i < regions.params) members.add(i)
+            else return false
+        }
+        if (summaries[fi].join(members)) changed = true
+        return true
+    }
+
+    // `obj.link = value` or `array[i] = value`: unless `value` is null, both must be in the same single region. A frame object is
+    // never linked: its storage is reused by the next construction.
+    private fun checkLinkStore(fi: Int, regions: Regions, ins: ImgInstr, state: ArrayList<BitSet>) {
+        val value = state[ins.c]
+        var nonNull = false
+        for (i in 0..<regions.count) if (i in value) nonNull = true
+        if (!nonNull) return
+        val both = value.copy()
+        joinBits(both, state[ins.a])
+        if (!oneRegion(fi, regions, both) && reporting) {
+            val op = if (ins.op == Opcode.ArrayStore) "array.store" else "field.store"
+            vc.error("'$op' links objects that may be in different regions")
+        }
+    }
+
+    // What a callee asks of its arguments.
+    private fun checkCall(fi: Int, regions: Regions, ins: ImgInstr, state: ArrayList<BitSet>) {
+        val fn = vc.img.functions[fi]
+        val callee = calleeOf(fi, ins)
+        if (callee < 0) return
+        val args = fn.calls[ins.imm].args
+        for (group in summaries[callee].groups) {
+            val all = BitSet(regions.count)
+            for (r in group) {
+                if (r == kSummaryArena) all.set(regions.arena)
+                else if (r < args.size() && isPtrReg(fn, args[r])) joinBits(all, state[args[r]])
+                else all.set(regions.unknown)
+            }
+            if (!oneRegion(fi, regions, all) && reporting) {
+                vc.error("'${fn.calls[ins.imm].callee}' links its arguments, which may be in different regions")
+            }
+        }
+    }
+
+    // A returned object outlives the call: it is one of a parameter's region, or of the arena passed in.
+    private fun checkReturn(fi: Int, regions: Regions, ins: ImgInstr, state: ArrayList<BitSet>) {
+        val fn = vc.img.functions[fi]
+        for (i in 0..<regions.count) {
+            if (i !in state[ins.a]) continue
+            if (i < regions.params) {
+                if (summaries[fi].addResult(i)) changed = true
+            } else if (i == regions.arena && arenaParam(fn) >= 0) {
+                if (summaries[fi].addResult(kSummaryArena)) changed = true
+            } else if (reporting) {
+                vc.error("'ret' returns a pointer to an object that may not outlive the call")
+                return
+            }
+        }
+    }
+
+    private fun visit(fi: Int, regions: Regions, ins: ImgInstr, state: ArrayList<BitSet>) {
+        val fn = vc.img.functions[fi]
+        val store = ins.op == Opcode.FieldStore || ins.op == Opcode.ArrayStore
+        if (store && isPtrReg(fn, ins.c) && isPtrReg(fn, ins.a)) {
+            checkLinkStore(fi, regions, ins, state)
+        } else if (ins.info.shape == Shape.Call) {
+            checkCall(fi, regions, ins, state)
+        } else if (ins.info.shape == Shape.Ret && ins.a != kImgNoReg && isPtrReg(fn, ins.a)) {
+            checkReturn(fi, regions, ins, state)
+        }
+    }
+
+    private fun analyze(fi: Int) {
+        val fn = vc.img.functions[fi]
+        // A part does not have every callee, so what they ask and return is checked once it is linked.
+        for (b in fn.blocks) for (ins in b.instrs) {
+            if (ins.info.shape == Shape.Call && plainCall(ins.op) == Opcode.Call && calleeOf(fi, ins) < 0) return
+        }
+        val nregs = fn.regs.size()
+        val regions = Regions(fn.numParams, fn.captures.size())
+
+        val entry = ArrayList<BitSet>()
+        for (r in 0..<nregs) entry.add(BitSet(regions.count))
+        for (i in 0..<fn.numParams) if (isPtrReg(fn, i)) entry[i].set(i)
+
+        val nblocks = fn.blocks.size()
+        val inStates = ArrayList<ArrayList<BitSet>>()
+        inStates.add(entry)
+        for (b in 1..<nblocks) {
+            val s = ArrayList<BitSet>()
+            for (r in 0..<nregs) s.add(BitSet(regions.count))
+            inStates.add(s)
+        }
+        val succ = ArrayList<Int>()
+        var moved = true
+        while (moved) {
+            moved = false
+            for (bi in 0..<nblocks) {
+                val state = copyState(inStates[bi])
+                // A handler may be entered after any instruction of a block it covers.
+                val anywhere = copyState(state)
+                for (ins in fn.blocks[bi].instrs) {
+                    linkStep(fi, regions, ins, state)
+                    joinState(anywhere, state)
+                }
+                collectSuccessors(fn, fn.blocks[bi], succ)
+                for (s in succ) if (joinState(inStates[s], state)) moved = true
+                for (h in fn.handlers) {
+                    if (bi >= h.startBlock && bi < h.endBlock && joinState(inStates[h.handlerBlock], anywhere)) moved = true
+                }
+            }
+        }
+
+        for (bi in 0..<nblocks) {
+            val state = copyState(inStates[bi])
+            vc.block = fn.blocks[bi]
+            for (ins in fn.blocks[bi].instrs) {
+                vc.instr = ins
+                visit(fi, regions, ins, state)
+                linkStep(fi, regions, ins, state)
+            }
+        }
+    }
+}
+
+private fun copyState(from: ArrayList<BitSet>): ArrayList<BitSet> {
+    val out = ArrayList<BitSet>()
+    for (bits in from) out.add(bits.copy())
+    return out
+}
+
+private fun joinBits(into: BitSet, from: BitSet): Boolean {
+    var changed = false
+    for (i in 0..<from.capacity) if (i in from && into.set(i)) changed = true
+    return changed
+}
+
+// Adds `from` to `into`; true if that changed it.
+private fun joinState(into: ArrayList<BitSet>, from: ArrayList<BitSet>): Boolean {
+    var changed = false
+    for (r in 0..<from.size()) if (joinBits(into[r], from[r])) changed = true
+    return changed
+}
+
+// Once every function is otherwise sound.
+internal fun checkLinks(vc: VerifyContext) {
+    LinkChecker(vc).run()
+}

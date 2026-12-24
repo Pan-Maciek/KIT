@@ -3,7 +3,7 @@
 Status: design draft, not implemented.
 
 The syntax below is **proposed**. The parser accepts only `ref var p = place` for locals
-(`compiler/syntax/ParserStmt.kit`) and rejects `ref val`. The `ref T` type, `ref mut`, and `ref`
+(`compiler/frontend/syntax/ParserStmt.kit`) and rejects `ref val`. The `ref T` type, `ref mut`, and `ref`
 at call sites are new syntax, and so are the names `Span<T>` and `MutableSpan<T>`. The remaining
 choices are provisional. Revisit them with the language designer before freezing the API or image
 format. Lifetime rules are in [lifetimes](lifetimes.md); the phases are in its
@@ -74,7 +74,7 @@ reinterpretation by default.
 
 ## Open questions
 
-- **Name clash.** `struct Span` in [SourceText.kit](../../compiler/syntax/SourceText.kit) is a source
+- **Name clash.** `struct Span` in [SourceText.kit](../../compiler/common/SourceText.kit) is a source
   location (file id, start, length). `ReadOnlySpan<T>` and `asReadOnlySpan()` appear in
   [inline fields](inline-fields.md) and [memory](../internals/memory.md#3-spans). This doc uses
   `Span<T>` and `MutableSpan<T>` for the views. Which names survive is open, and the other docs need

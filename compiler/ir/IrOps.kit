@@ -16,12 +16,6 @@ fun irOp(op: Opcode): IrOpInfo = irOp(op, TypeKind.Void)
 // A storage-typed op (`field.load.*`, `array.store.*`, ...) for IR type `t`.
 fun irStorageOp(op: Opcode, t: IrType): IrOpInfo = irOp(op, t.storageMod())
 
-// A storage-typed op for a SemType (honours opaque type-parameter `.t`).
-fun irStorageOp(op: Opcode, t: SemType): IrOpInfo {
-    if (t.isParam()) return irOp(op, if (t.isOpaqueParam()) TypeKind.Param else TypeKind.Ref)
-    return irStorageOp(op, irTypeOf(t))
-}
-
 // The `.try` form of a call opcode (`call` → `call.try`, ...).
 fun irTryOp(op: Opcode): IrOpInfo = when (op) {
     Opcode.Call -> irOp(Opcode.CallTry)

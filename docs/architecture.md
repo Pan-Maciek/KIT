@@ -9,18 +9,18 @@ below are responsibilities, not separate Kit packages.
    [kitrt](../src/cli/kitrt.cpp), which loads the appended `kit.kimg` (with precompiled x86-64
    code and bundled `std/kit/**/*.kit`, `std/test/*.kit`, and `std.kimg` in its `Resources` section).
    `kit compile` provides the low-level compiler/linker/packager plumbing.
-2. [Main.kit](../compiler/entry/Main.kit) drives `compiler/syntax/` (tokens and AST),
-   `compiler/sema/` (symbols, types and checked bodies) and `compiler/lowering/`
+2. [Main.kit](../compiler/entry/Main.kit) drives `compiler/frontend/syntax/` (tokens and AST),
+   `compiler/frontend/sema/` (symbols, types and checked bodies) and `compiler/frontend/lowering/`
    (checked bodies to [typed IR](../compiler/ir)). The front-end files are listed below; the language is in the
    [language reference](language/reference.md).
-3. For projects, [the project loader](../compiler/project/Project.kit) discovers dependencies.
+3. For projects, [the project loader](../compiler/tooling/project/Project.kit) discovers dependencies.
    [ProjectBuild.kit](../compiler/entry/ProjectBuild.kit) compiles module parts in memory
    (or emits a link plan under `kit compile --project`). [Module design](design/modules.md).
 4. `compiler/image/` encodes `IrModule` into binary `.kimg` modules, links parts
    ([ImageLinker.kit](../compiler/image/ImageLinker.kit)), inlines tiny functions into their callers
-   when the image will be run or packaged ([Inliner.kit](../compiler/image/Inliner.kit)), verifies the [IR contract](internals/ir.md) (`compiler/verify/`, over the
+   when the image will be run or packaged ([Inliner.kit](../compiler/image/Inliner.kit)), verifies the [IR contract](internals/ir.md) (`compiler/image/verify/`, over the
    resolved lookups of `ImageIndex.kit`), and packages standalone executables (`Exe.kit`). `kit compile --emit-kir` emits textual IR for
-   debugging. `compiler/effects/` infers per-function effect summaries of a verified image for
+   debugging. `compiler/image/effects/` infers per-function effect summaries of a verified image for
    `kit query` and `kit ir inspect --effects`; the runtime and JIT do not use it. The native [image loader](../src/image/image.cpp) reads verified images into the
    [module model](../src/ir/ir.h).
 
@@ -37,49 +37,50 @@ Per-construct entry points are in [change recipes](changes.md).
 
 | Path | Contents |
 |------|----------|
-| `compiler/Diag.kit` | source positions and error collection |
-| `compiler/collections/` | compiler-local insertion-ordered collections (`IndexMap`, `IndexTable`, `MultiMap`) |
-| `compiler/syntax/Lexer.kit` | tokens with source positions, UTF-8 string escapes, and a "newline before" flag |
-| `compiler/syntax/Ast.kit` | AST: `Expr`, `Stmt`, `FunDecl`, `ClassDecl`, `File` |
-| `compiler/syntax/AstWalk.kit` | `forEachChild` over syntax nodes, for passes that only care about some kinds |
-| `compiler/syntax/Parser.kit` | parser entry point (`parse`) and shared parser state |
-| `compiler/syntax/ParserDecl.kit`, `ParserClass.kit`, `ParserModifiers.kit` | declarations, class, trait, object and struct bodies, and modifiers |
-| `compiler/syntax/ParserStmt.kit` | statements |
-| `compiler/syntax/ParserExpr.kit` | Pratt parsing for binary operators, primaries, lambdas and object literals |
-| `compiler/syntax/ParserType.kit`, `ParserCursor.kit`, `ParserLookahead.kit` | type syntax, token cursor and lookahead |
-| `compiler/sema/Types.kit` | semantic types (primitives, `String`, classes, arrays, generics, `T?`, `Null`) |
-| `compiler/sema/TypeContext.kit`, `TypeSearch.kit`, `TypeMatcher.kit` | type interning, signature searches and structural matching |
-| `compiler/sema/Symbols.kit`, `ErrorSets.kit`, `Program.kit` | declaration symbols, function error sets and program state |
-| `compiler/sema/Sema.kit` | the `Checker`: declarations, types and generics |
-| `compiler/sema/SemaDecls.kit`, `SemaInheritance.kit`, `SemaGenerics.kit` | declarations, trait members and generic instantiation |
-| `compiler/sema/SemaConstructors.kit`, `SemaStructLayout.kit`, `PackedLayout.kit` | constructor functions and object literals; struct and packed layout |
-| `compiler/sema/SemaContext.kit` | active type environment, diagnostic suppression, instantiation depth and saved body state |
-| `compiler/sema/SemaBody.kit` | type checking of bodies and initializers, calls and flow-sensitive smart casts (`BodyChecker`) |
-| `compiler/sema/SemaExpr.kit`, `SemaStmt.kit`, `SemaCalls.kit`, `SemaMemberCalls.kit` | expressions (including templates and tuples), statements (including lambdas and destructuring), calls and member calls, under `BodyChecker` |
-| `compiler/sema/SemaFlow.kit` | per-body state: scopes, loops and smart-cast facts |
-| `compiler/sema/SemaBinaryOps.kit` | binary operand compatibility and result types |
-| `compiler/sema/SemaMembers.kit` | member lookup (`MemberLookup`, `methodsNamed`) |
-| `compiler/sema/SemaTables.kit` | the checker's declaration tables and instance bookkeeping |
-| `compiler/sema/GenericCall.kit` | argument checking order and overload selection |
-| `compiler/sema/GenericTypeInference.kit` | unification of signature patterns with actual and expected types |
-| `compiler/sema/OverloadResolution.kit` | applicability, specificity and candidate signatures |
-| `compiler/sema/OverloadReturnCheck.kit` | return shapes shared by overloads |
-| `compiler/lowering/DeclarationMetadata.kit` | module and declaration visibility metadata |
+| `compiler/*/kit.toml` | the compiler's projects and their dependencies ([compiler/README.md](../compiler/README.md)) |
+| `compiler/common/Diag.kit` | source positions and error collection |
+| `compiler/common/collections/` | compiler-local insertion-ordered collections (`IndexMap`, `IndexTable`, `MultiMap`) |
+| `compiler/frontend/syntax/Lexer.kit` | tokens with source positions, UTF-8 string escapes, and a "newline before" flag |
+| `compiler/frontend/syntax/Ast.kit` | AST: `Expr`, `Stmt`, `FunDecl`, `ClassDecl`, `File` |
+| `compiler/frontend/syntax/AstWalk.kit` | `forEachChild` over syntax nodes, for passes that only care about some kinds |
+| `compiler/frontend/syntax/Parser.kit` | parser entry point (`parse`) and shared parser state |
+| `compiler/frontend/syntax/ParserDecl.kit`, `ParserClass.kit`, `ParserModifiers.kit` | declarations, class, trait, object and struct bodies, and modifiers |
+| `compiler/frontend/syntax/ParserStmt.kit` | statements |
+| `compiler/frontend/syntax/ParserExpr.kit` | Pratt parsing for binary operators, primaries, lambdas and object literals |
+| `compiler/frontend/syntax/ParserType.kit`, `ParserCursor.kit`, `ParserLookahead.kit` | type syntax, token cursor and lookahead |
+| `compiler/frontend/sema/Types.kit` | semantic types (primitives, `String`, classes, arrays, generics, `T?`, `Null`) |
+| `compiler/frontend/sema/TypeContext.kit`, `TypeSearch.kit`, `TypeMatcher.kit` | type interning, signature searches and structural matching |
+| `compiler/frontend/sema/Symbols.kit`, `ErrorSets.kit`, `Program.kit` | declaration symbols, function error sets and program state |
+| `compiler/frontend/sema/Sema.kit` | the `Checker`: declarations, types and generics |
+| `compiler/frontend/sema/SemaDecls.kit`, `SemaInheritance.kit`, `SemaGenerics.kit` | declarations, trait members and generic instantiation |
+| `compiler/frontend/sema/SemaConstructors.kit`, `SemaStructLayout.kit`, `PackedLayout.kit` | constructor functions and object literals; struct and packed layout |
+| `compiler/frontend/sema/SemaContext.kit` | active type environment, diagnostic suppression, instantiation depth and saved body state |
+| `compiler/frontend/sema/SemaBody.kit` | type checking of bodies and initializers, calls and flow-sensitive smart casts (`BodyChecker`) |
+| `compiler/frontend/sema/SemaExpr.kit`, `SemaStmt.kit`, `SemaCalls.kit`, `SemaMemberCalls.kit` | expressions (including templates and tuples), statements (including lambdas and destructuring), calls and member calls, under `BodyChecker` |
+| `compiler/frontend/sema/SemaFlow.kit` | per-body state: scopes, loops and smart-cast facts |
+| `compiler/frontend/sema/SemaBinaryOps.kit` | binary operand compatibility and result types |
+| `compiler/frontend/sema/SemaMembers.kit` | member lookup (`MemberLookup`, `methodsNamed`) |
+| `compiler/frontend/sema/SemaTables.kit` | the checker's declaration tables and instance bookkeeping |
+| `compiler/frontend/sema/GenericCall.kit` | argument checking order and overload selection |
+| `compiler/frontend/sema/GenericTypeInference.kit` | unification of signature patterns with actual and expected types |
+| `compiler/frontend/sema/OverloadResolution.kit` | applicability, specificity and candidate signatures |
+| `compiler/frontend/sema/OverloadReturnCheck.kit` | return shapes shared by overloads |
+| `compiler/frontend/lowering/DeclarationMetadata.kit` | module and declaration visibility metadata |
 | `compiler/ir/IrModule.kit` | IR declarations and function bodies |
-| `compiler/lowering/Lower.kit` | `FnLowerer`: lowers function bodies, constructors and initializers through the helpers below |
-| `compiler/typed/TypedTree.kit` | the typed tree that lowering reads ([design](design/typed-tree.md)) |
-| `compiler/typed/TypedTree.kit`, `compiler/lowering/LowerTyped.kit` | the typed nodes the checker builds, and their lowering |
-| `compiler/lowering/FnEmitter.kit` | per-function instruction emission shared by the helpers |
-| `compiler/lowering/LowerExpr.kit`, `LowerOps.kit` | unary and binary expressions, operator spellings, literal immediates, and equality (`genEqualTo`) |
-| `compiler/lowering/LowerAccess.kit`, `LowerPlaces.kit`, `LowerAssign.kit` | member and index reads, assignable places (including `__kit_cell<T>` boxes for captured mutable locals), assignment |
-| `compiler/lowering/LowerCalls.kit`, `LowerBuiltins.kit` | calls and compiler builtins |
-| `compiler/lowering/LowerControlFlow.kit` | conditions, `if`, `when`, loops, `break`/`continue` |
-| `compiler/lowering/LowerClosure.kit` | lambda lifting (`ClosureLowering.genLambda`) and closure calls |
-| `compiler/lowering/LowerObjects.kit`, `LowerImmortal.kit` | object literals and constructor functions; immortal (object and enum) classes |
-| `compiler/lowering/ProgramLowering.kit` | module assembly, declarations, global initializers and function emission |
-| `compiler/lowering/OpenSignatures.kit` | open generic signatures and call references |
-| `compiler/lowering/StructLowering.kit` | struct boxes, equality and hashing |
-| `compiler/lowering/EqualityLowering.kit` | equality dispatch and virtual method references |
+| `compiler/frontend/lowering/Lower.kit` | `FnLowerer`: lowers function bodies, constructors and initializers through the helpers below |
+| `compiler/frontend/typed/TypedTree.kit` | the typed tree that lowering reads ([design](design/typed-tree.md)) |
+| `compiler/frontend/typed/TypedTree.kit`, `compiler/frontend/lowering/LowerTyped.kit` | the typed nodes the checker builds, and their lowering |
+| `compiler/frontend/lowering/FnEmitter.kit` | per-function instruction emission shared by the helpers |
+| `compiler/frontend/lowering/LowerExpr.kit`, `LowerOps.kit` | unary and binary expressions, operator spellings, literal immediates, and equality (`genEqualTo`) |
+| `compiler/frontend/lowering/LowerAccess.kit`, `LowerPlaces.kit`, `LowerAssign.kit` | member and index reads, assignable places (including `__kit_cell<T>` boxes for captured mutable locals), assignment |
+| `compiler/frontend/lowering/LowerCalls.kit`, `LowerBuiltins.kit` | calls and compiler builtins |
+| `compiler/frontend/lowering/LowerControlFlow.kit` | conditions, `if`, `when`, loops, `break`/`continue` |
+| `compiler/frontend/lowering/LowerClosure.kit` | lambda lifting (`ClosureLowering.genLambda`) and closure calls |
+| `compiler/frontend/lowering/LowerObjects.kit`, `LowerImmortal.kit` | object literals and constructor functions; immortal (object and enum) classes |
+| `compiler/frontend/lowering/ProgramLowering.kit` | module assembly, declarations, global initializers and function emission |
+| `compiler/frontend/lowering/OpenSignatures.kit` | open generic signatures and call references |
+| `compiler/frontend/lowering/StructLowering.kit` | struct boxes, equality and hashing |
+| `compiler/frontend/lowering/EqualityLowering.kit` | equality dispatch and virtual method references |
 | `compiler/entry/Main.kit` | CLI entry (`kit`) |
 | `bootstrap/kit.kimg` | checked-in binary seed that builds the `compiler/` project (see [AGENTS.md](../AGENTS.md)) |
 
@@ -128,7 +129,7 @@ The [IR spec](internals/ir.md) defines what lowering may emit. Here is how the c
 ## Building the compiler itself
 
 `kitrt --image bootstrap/kit.kimg` runs the checked-in seed. [The build script](../cmake/build_kit.cmake)
-compiles the [compiler project](../compiler/kit.toml) (including `compiler/project/`) to produce `std.kimg`,
+compiles the [compiler project](../compiler/kit.toml) (including `compiler/tooling/project/`) to produce `std.kimg`,
 `kit.kimg`, the runtime with the Kit JIT (`kitrt-jit`, from `jit/host`) and the unified `kit` executable. The [bootstrap test](../tests/bootstrap.cmake)
 checks successive compiler generations for a fixed point (`kit1.kimg == kit2.kimg`). A seed
 promotion is a separate operation; see [repository rules](../AGENTS.md).

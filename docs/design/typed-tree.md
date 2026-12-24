@@ -3,7 +3,7 @@
 **Status:** done. The checker builds the typed tree: each expression's node as it finishes checking it, and the bodies
 and initializers once the program has checked. Region inference, lowering and reachability read it. The syntax tree
 is not written to after parsing: what the checker finds out about a node is in `Notes`
-([Notes.kit](../../compiler/sema/Notes.kit)), by node id. The node shapes below are illustrative.
+([Notes.kit](../../compiler/frontend/sema/Notes.kit)), by node id. The node shapes below are illustrative.
 
 ## Problem
 
@@ -14,7 +14,7 @@ checking. The checker had to reset some of them when it checked a node, and lowe
 
 ## Design
 
-- **Syntax tree** (`compiler/syntax/`): what the user wrote. The parser builds it and nothing changes it.
+- **Syntax tree** (`compiler/frontend/syntax/`): what the user wrote. The parser builds it and nothing changes it.
 - **Typed tree:** what it means. The checker builds it and lowering reads only it.
 
 Both hold their common data as abstract trait properties satisfied by constructor parameters:
@@ -50,7 +50,7 @@ Each step keeps the fixed point and the tests passing.
 1. **Bridge (done, since removed).** `typedOf(e)` built typed nodes from the annotated
    AST when lowering asked. Lowering moves to the typed tree first; the checker builds it later, and the bridge is
    deleted.
-2. **First slice (done):** literals, names and direct calls, in `compiler/lowering/LowerTyped.kit`. The output is
+2. **First slice (done):** literals, names and direct calls, in `compiler/frontend/lowering/LowerTyped.kit`. The output is
    byte-identical to the previous lowering's, and compile time did not change measurably.
 3. **The rest of lowering (done),** with byte-identical output. The nodes still name the checker's `TempExpr` temps
    (compound assignment, `compareTo`, `contains`), and `TClosureCall` its `CallTarget`.
@@ -59,7 +59,7 @@ Each step keeps the fixed point and the tests passing.
 5. **Remove the annotations (done),** with byte-identical output.
    - **Editor features:** queries, rename and completion read the `AnalysisIndex`, which `AnalysisBuilder` builds from
      the written syntax and the checker's record of what each name, member, call, literal and local resolved to
-     ([AnalysisCollector](../../compiler/analysis/AnalysisCollector.kit)). It does not use the typed tree: analysis
+     ([AnalysisCollector](../../compiler/frontend/sema/AnalysisCollector.kit)). It does not use the typed tree: analysis
      runs on programs with errors, and the tree drops written forms such as type and package receivers.
    - **The checker builds the nodes** where it resolves each construct.
    - **Region inference walks the typed tree.** A program with errors has no typed nodes, so region errors are

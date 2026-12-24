@@ -900,7 +900,7 @@ parameterized operations, one *spelling* row per type: a spelling gives the
 mnemonic, the operation family, the modifier stored in `Instr::mod`, operand
 shape, result type and operand types. A base with one spelling is
 unparameterized and its modifier is zero. The printers, the Kit
-image encoder and verifier (through the generated [`OpTable.kit`](../../compiler/image/OpTable.kit)) and the
+image encoder and verifier (through the generated [`OpTable.kit`](../../compiler/common/OpTable.kit)) and the
 VM are all driven by this table. The **family** is the operation without its
 type (`eq.i32` and `eq.u64` are both `Eq`), so code that treats the types of an
 operation alike asks `op_family` instead of listing opcodes; code that needs the
@@ -1046,7 +1046,7 @@ library. Do not build on them.
 
 `Instr` has no per-instruction `site` field. `kit compile --emit-kir` writes an optional
 trailing `!site N` after each call, `new`, `array.new`, `new.inline` and closure instruction
-that lowering numbered ([`FnEmitter.site()`](../../compiler/lowering/FnEmitter.kit)), via
+that lowering numbered ([`FnEmitter.site()`](../../compiler/frontend/lowering/FnEmitter.kit)), via
 `compiler/ir/IrPrinter.kit` (`IrInstr.renderWithSite`). The C++ printer (`src/ir`) never
 prints them.
 
@@ -1155,7 +1155,7 @@ count bytes from 1 and stop at 65535. `file` indexes `Function::sources`; a func
 than one file when code from another was lowered or inlined into it.
 
 - **What gets one.** The position of the innermost expression or statement being lowered
-  (`FnEmitter::loc` in [compiler/lowering](../../compiler/lowering/FnEmitter.kit)): a binary
+  (`FnEmitter::loc` in [compiler/frontend/lowering](../../compiler/frontend/lowering/FnEmitter.kit)): a binary
   operation's is its operator. Hand-built IR, text IR and generated equality and box functions
   have none. The text format does not spell positions, so printing a module drops them.
 - **File names** do not depend on where the sources lie: std's start at `std/`, a project's are
@@ -1303,8 +1303,8 @@ struct Module    { std::vector<GlobalInfo> globals; std::vector<ClassInfo> class
 
 ## Verifier
 
-The verifier is written in Kit ([compiler/verify](../../compiler/verify); entry point `verifyImage` in
-[VerifyModule.kit](../../compiler/verify/VerifyModule.kit)) and checks the linked image. There is no native
+The verifier is written in Kit ([compiler/image/verify](../../compiler/image/verify); entry point `verifyImage` in
+[VerifyModule.kit](../../compiler/image/verify/VerifyModule.kit)) and checks the linked image. There is no native
 verifier. It reports every problem it finds:
 
 - duplicate class, field, function, register or label names; reserved class names

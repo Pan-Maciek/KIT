@@ -85,7 +85,7 @@ class Socket(val fd: Int) : Closeable {
     override protected fun onClose() { rtClose(fd) }
 }
 
-// 3. Closed hierarchy with shared properties (like compiler/syntax/Ast.kit)
+// 3. Closed hierarchy with shared properties (like compiler/frontend/syntax/Ast.kit)
 sealed trait Expr {
     val loc: SourceLoc
     fun render(): String

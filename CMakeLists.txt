@@ -306,7 +306,8 @@ set_tests_properties(example_linked_list_oom PROPERTIES PASS_REGULAR_EXPRESSION 
 # IR verifier rejection tests (tests/verify/): Kit programs run against the compiler's
 # own sources; their output, every case with its errors, must match the snapshot.
 file(GLOB_RECURSE KIT_VERIFY_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/compiler/*.kit)
-list(FILTER KIT_VERIFY_SOURCES EXCLUDE REGEX "/compiler/(entry|cli|daemon|lsp|project)/")
+list(FILTER KIT_VERIFY_SOURCES EXCLUDE REGEX
+  "/compiler/(entry|cli|daemon|tooling/(lsp|project))/|/tooling/(Resources|analysis/WorkspaceEffects)\\.kit$")
 list(SORT KIT_VERIFY_SOURCES)
 file(GLOB KIT_VERIFY_TESTS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/verify/*.kit)
 list(SORT KIT_VERIFY_TESTS)
@@ -447,7 +448,7 @@ foreach(shard RANGE ${last_shard})
   set_tests_properties(diagnostics_shard${shard} PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 endforeach()
 
-# Pure region-model tests (compiler/regions/): canonical records and transfers only;
+# Pure region-model tests (compiler/image/regions/): canonical records and transfers only;
 # no image codec or verifier pass yet.
 file(GLOB KIT_REGION_TESTS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/regions/*.kit")
 list(SORT KIT_REGION_TESTS)
@@ -515,7 +516,7 @@ set_tests_properties(project_new PROPERTIES PASS_REGULAR_EXPRESSION
 # The compiler's own manifest, checked by the `kit` it produced.
 kit_k_test(project_check_compiler "compiler: ok" check ${CMAKE_CURRENT_SOURCE_DIR}/compiler)
 # Project-loading tests compiled with the compiler's project package.
-file(GLOB KIT_PROJECT_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/compiler/project/*.kit")
+file(GLOB KIT_PROJECT_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/compiler/tooling/project/*.kit")
 file(GLOB KIT_PROJECT_TESTS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/project/*.kit")
 kit_k_test(project_tests "[0-9]+ passed, 0 failed\n$" test ${KIT_PROJECT_SOURCES} ${KIT_PROJECT_TESTS})
 # Its project tests read tests/data/projects by relative path.
@@ -563,7 +564,7 @@ add_test(NAME cli_jit_dump
     sh -c "${KIT_BIN} run ${CMAKE_CURRENT_SOURCE_DIR}/examples/fib.kit 10 2>&1")
 set_tests_properties(cli_jit_dump PROPERTIES PASS_REGULAR_EXPRESSION "^jit: fib(\\[[^]]*\\])? \\([0-9]+ bytes\\)\npush r15\n.*\n55\n$")
 
-# The generated opcode table (compiler/image/OpTable.kit) must match src/ir/ops.def; the
+# The generated opcode table (compiler/common/OpTable.kit) must match src/ir/ops.def; the
 # unit test image_optable also compares every row with the C++ tables, so this only
 # needs a Python interpreter, not a hard build dependency.
 find_package(Python3 COMPONENTS Interpreter QUIET)

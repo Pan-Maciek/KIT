@@ -1,0 +1,11 @@
+# Source to IR: syntax, semantic analysis, the typed tree and lowering.
+[module]
+name = "kit-frontend"
+version = "0.1.0"
+kind = "library"
+sources = ["."]
+
+[dependencies]
+kit-common = { path = "../common" }
+kit-ir = { path = "../ir" }
+kit-image = { path = "../image" }

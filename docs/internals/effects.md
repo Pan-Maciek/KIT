@@ -6,7 +6,7 @@ Contracts, purity and the optimizer plan (P1b onward) are in [proofs](../design/
 ## What it computes
 
 Each function in a linked, verified image gets six may-effect bits. A clear bit is a guarantee.
-The bits and their names (`compiler/effects/Effects.kit`):
+The bits and their names (`compiler/image/effects/Effects.kit`):
 
 | Bit | Name | Set when the function may |
 |---|---|---|
@@ -19,7 +19,7 @@ The bits and their names (`compiler/effects/Effects.kit`):
 
 Bit 64 is diagnostic evidence for explicit stores (`Effect.ExplicitStore`). It is never serialized.
 
-### Local rules (`compiler/effects/LocalEffects.kit`)
+### Local rules (`compiler/image/effects/LocalEffects.kit`)
 
 - Constants, moves, arithmetic, comparisons, conversions and control flow have no effect.
 - A readonly field load on a class with no immortal instances, and a load from an immutable
@@ -35,10 +35,10 @@ Bit 64 is diagnostic evidence for explicit stores (`Effect.ExplicitStore`). It i
 
 - Direct calls take the callee's summary. The analysis runs to a fixed point over the linked call graph.
 - Trait calls take the union over every linked implementation of that interface slot
-  (`compiler/effects/EffectTargets.kit`). Arrays and closures use `Any`'s defaults.
+  (`compiler/image/effects/EffectTargets.kit`). Arrays and closures use `Any`'s defaults.
 - Closure calls follow local closure definitions. An unknown source sets all bits.
 - A back edge in the block walk, or a recursive call cycle, sets `may-diverge`
-  (`compiler/effects/Effects.kit`).
+  (`compiler/image/effects/Effects.kit`).
 
 ## Where the results live
 

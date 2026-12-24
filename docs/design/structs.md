@@ -12,9 +12,9 @@ not by itself allocate a box.
 
 The current layout contract is explicit in `StructInfo` and the image: size 1–4096 bytes,
 alignment 1, 2, 4 or 8, and an offset for each field. The compiler computes sequential layouts
-(`layoutStruct` in [SemaStructLayout.kit](../../compiler/sema/SemaStructLayout.kit)) or accepts explicit
+(`layoutStruct` in [SemaStructLayout.kit](../../compiler/frontend/sema/SemaStructLayout.kit)) or accepts explicit
 offsets. The verifier checks bounds and rejects recursive containment. See
-[IR declarations](../../src/ir/ir.h), [verification](../../compiler/verify/VerifyModule.kit) and
+[IR declarations](../../src/ir/ir.h), [verification](../../compiler/image/verify/VerifyModule.kit) and
 [image encoding](../../src/image/image.cpp).
 
 ## 4. Boxing: verified metadata, ordinary IR operations
@@ -72,8 +72,8 @@ inserting a point into `ArrayList<Point>` and `ArrayList<Any>`.
 not make the inline type a subtype of `ref<Any>` or satisfy a reference-only constraint.
 A trait constraint, in contrast, must eventually permit an unboxed implementation.
 
-A bound currently implies reference storage: [ParamType.isRef](../../compiler/sema/Types.kit),
-[storageSuffixOf](../../compiler/lowering/LowerTypes.kit) and the verifier's reference and storage-class
+A bound currently implies reference storage: [ParamType.isRef](../../compiler/frontend/sema/Types.kit),
+[storageSuffixOf](../../compiler/frontend/lowering/LowerTypes.kit) and the verifier's reference and storage-class
 checks assume it. Simply admitting a struct at bound checking would select `.ref` operations and dispatch
 through a nonexistent object header.
 

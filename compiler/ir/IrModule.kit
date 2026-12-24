@@ -229,3 +229,12 @@ class IrModule {
     val structs = ArrayList<IrStruct>()
     val functions = ArrayList<IrFunction>()
 }
+
+// The type parameters a virtual method's types can name: its class's, then its own.
+fun vmethodScope(cls: ArrayList<IrTypeParam>, own: ArrayList<IrTypeParam>): ArrayList<IrTypeParam> {
+    if (own.isEmpty()) return cls
+    val out = ArrayList<IrTypeParam>()
+    out.addAll(cls)
+    out.addAll(own)
+    return out
+}

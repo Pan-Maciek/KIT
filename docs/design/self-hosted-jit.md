@@ -90,17 +90,10 @@ runtime services, even when they allocate nothing.
 
 ## 5. Projects and runtime boundary
 
-Split the current compiler project independently of AOT. Proposed project roots
-each own a manifest and private implementation. The JIT modules live outside `compiler/`, in
-`jit/asm-x64/` (the `asm/x64/` row below) and `jit/core/`, so that applications can depend on them
-without the compiler; the other roots are under `compiler/`. Today `compiler/`
-is one project (`compiler/kit.toml`). Its directories already include `ir/`, `image/`
-and `cli/`, plus the frontend pieces `syntax/`, `sema/` and `lowering/`, the tooling
-pieces `lsp/`, `fmt/` and `analysis/`, and `verify/`, `effects/` and `entry/`. The
-proposed roots below that do not exist yet are `common/`, `frontend/`, `tooling/`,
-`asm/x64/` and `jit/`. `frontend/` and `tooling/` would group the existing directories
-named above, and `common/` would take the opcode specification, which is in
-`src/ir/ops.def` today.
+The compiler is split into projects independently of AOT, each with its own manifest and
+`internal` implementation ([compiler/README.md](../../compiler/README.md)). The JIT modules live outside
+`compiler/`, in `jit/asm-x64/` (the `asm/x64/` row below) and `jit/core/`, so that applications can depend on
+them without the compiler; the other roots are under `compiler/`, with `compiler/kit.toml` itself being `cli/`.
 
 | Project | Responsibility |
 |---|---|
@@ -112,10 +105,8 @@ named above, and `common/` would take the opcode specification, which is in
 | `asm/x64/` | Standalone host encoder, labels and fixups |
 | `jit/` | Private quickened views, baseline, SSA, optimization, allocation and code generation |
 
-Extract acyclic leaves first. Generate consistent definitions from one opcode
-specification, starting from [ops.def](../../src/ir/ops.def). Update the recursive
-source roots, bootstrap build, manifest checker and [architecture](../architecture.md)
-as projects move. Check that the JIT dependency graph excludes the frontend,
+Generate consistent definitions from one opcode
+specification, starting from [ops.def](../../src/ir/ops.def). Check that the JIT dependency graph excludes the frontend,
 compiler IR, CLI and tooling before link-time dead-code elimination. Measure the
 retained subset of std after linking. Keep useful allocation-free helpers.
 

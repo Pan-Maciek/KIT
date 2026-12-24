@@ -15,18 +15,18 @@ design rules and rationale. The packed-layout workload is in
 - **Constrained widths.** `IntN` and `UIntN` for 1 to 63 bits, as locals, fields, parameters,
   results, globals and captures. Each width is a distinct type with its own carrier
   (see [IR constrained integers](../internals/ir.md#constrained-integers)). Owning code:
-  `compiler/sema/SemaTypeResolution.kit` (`constrainedWidth`) and
-  `compiler/lowering/LowerBuiltins.kit` (`TruncateWidth`). Tests:
+  `compiler/frontend/sema/SemaTypeResolution.kit` (`constrainedWidth`) and
+  `compiler/frontend/lowering/LowerBuiltins.kit` (`TruncateWidth`). Tests:
   [WidthDeclarationsTest](../../tests/language/WidthDeclarationsTest.kit),
   [WidthBoundariesTest](../../tests/language/WidthBoundariesTest.kit),
   [verifier cases](../../tests/verify/Widths.kit).
 - **Numeric enums and flags.** Nominal structs with one integer `raw` field. Only flags admit
-  unnamed values. Owning code: `compiler/sema/SemaNumericEnum.kit`, `compiler/sema/Symbols.kit`
+  unnamed values. Owning code: `compiler/frontend/sema/SemaNumericEnum.kit`, `compiler/frontend/sema/Symbols.kit`
   (`NumericEnum`). Tests: [NumericEnumsTest](../../tests/language/NumericEnumsTest.kit),
   [diagnostics](../../tests/diagnostics/NumericEnumsDiagnosticsTest.kit).
 - **Packed layouts.** One logical-to-physical field mapping for both bit orders, computed in
-  `compiler/sema/PackedLayout.kit` and lowered to byte loads and stores in
-  `compiler/lowering/LowerPacked.kit`. The image records the logical layout beside the physical
+  `compiler/frontend/sema/PackedLayout.kit` and lowered to byte loads and stores in
+  `compiler/frontend/lowering/LowerPacked.kit`. The image records the logical layout beside the physical
   byte fields, and the verifier and native loader check it. Tests:
   [PackedStructTest](../../tests/language/PackedStructTest.kit) and the
   [image tests](../../tests/image/image.cpp) (array strides of 3 and 9).
@@ -155,7 +155,7 @@ its independent consistency checks.
   an unsaved LSP edit that changes an offset; and a byte-order change that changes the diagram
   even when the size stays the same.
 - **`Float`.** A 32-bit floating-point type. The name is listed as builtin in
-  `compiler/sema/SemaDecls.kit`, but std declares no `Float`.
+  `compiler/frontend/sema/SemaDecls.kit`, but std declares no `Float`.
 - **Range facts into proofs.** Widths do not yet feed [proofs](proofs.md), so no check is removed
   because of a width. Range facts must not be inferred from carrier operations.
 - **Bit-order overrides.** Per-field bit order inside one record. Only the whole-record

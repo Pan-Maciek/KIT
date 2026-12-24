@@ -10,7 +10,7 @@ Tests are grouped by the subsystem that owns the behavior. Start with the
 | `compiler/` | `.kit` syntax, semantics, diagnostics and end-to-end source cases |
 | `ir/` | Native IR types, constants and UTF-8 validation |
 | `tooling/` | Kit tests compiled with the compiler for source text, diagnostics, formatting, docs, queries, refactoring and LSP |
-| `project/` | Project-loader tests compiled with `compiler/project/` (manifests, dependencies and bundles) |
+| `project/` | Project-loader tests compiled with `compiler/tooling/project/` (manifests, dependencies and bundles) |
 | `diagnostics/` | Compile-error cases written in Kit: `assertRejects(src, message)` / `compileErr(src)` from `DiagHarness.kit` compile a snippet against std and check the diagnostics |
 | `verify/` | IR verifier cases, written in Kit |
 | `effects/` | Effect inference cases, written in Kit (use the `verify/` harness) |

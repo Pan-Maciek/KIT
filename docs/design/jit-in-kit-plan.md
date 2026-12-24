@@ -73,7 +73,7 @@ the instructions). Types created by natives were approximated, so the exact coun
 | `binary_trees` | 12.2 | 10.4 | 12.3 | 10.4 |
 
 - The compiler row says little about the optimizer: 57% of its samples are in one quadratic loop,
-  `RegionRules.call` in [SemaRegions.kit](../../compiler/sema/SemaRegions.kit), and that body has a struct
+  `RegionRules.call` in [SemaRegions.kit](../../compiler/frontend/sema/SemaRegions.kit), and that body has a struct
   register, so SSA never sees it. Fix the loop before using this workload as a gate.
 - `binary_trees` gets 18% *slower* with SSA and inlining. Find out why before copying either.
 - C++ runtime code is 6% of the compiler's samples. The rest is compiled code and libc.
