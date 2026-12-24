@@ -554,3 +554,20 @@ fun closuresErrorsAndRecursion() {
     assertThat(e.stackTrace.contains(".ccCallDiv (")).isTrue()
     assertThat(ccRec(10)).isEqualTo(10)
 }
+
+private fun overloadedLambda(x: Int): Int {
+    val f = { y: Int -> y + x }
+    return f(1)
+}
+
+private fun overloadedLambda(x: String): Int {
+    val f = { y: Int -> y + x.length }
+    return f(2)
+}
+
+// Overloads share a function name, so their lambdas must not.
+@Test
+fun lambdasInOverloads() {
+    assertThat(overloadedLambda(10)).isEqualTo(11)
+    assertThat(overloadedLambda("abc")).isEqualTo(5)
+}

@@ -212,6 +212,8 @@ fun lowerProgram(program: Program): IrModule {
         mod.functions.add(init)
     }
 
+    // Overloads share an IR name, so also the numbering of their lambdas.
+    val lamCounters = HashMap<String, SuffixCounter>()
     for (fn in program.funs) {
         val own = fn.owner
         if (!reach.has(fn) || !(if (own != null) program.emits(own) else program.emits(fn.fileId))) continue
@@ -229,7 +231,8 @@ fun lowerProgram(program: Program): IrModule {
             continue
         }
         val lf = FnLowerer(
-            program, fn, fn.irName, if (fn.isCtor) storageIr(fn.ret!!) else irTypeOf(fn.ret!!), fn.irName, SuffixCounter(0), extraFns, funAllTypeParams(fn)
+            program, fn, fn.irName, if (fn.isCtor) storageIr(fn.ret!!) else irTypeOf(fn.ret!!), fn.irName,
+            lamCounters.getOrPut(fn.irName) { SuffixCounter(0) }, extraFns, funAllTypeParams(fn)
         ).run()
         lf.typeParams = funTypeParams(fn)
         lf.meta = funMeta(program, fn)
