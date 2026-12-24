@@ -1,6 +1,6 @@
 # Plan: the whole JIT in Kit, working with AOT code
 
-Status: proposal (2026-12-22), with three points [decided](#decided). Stages J1 to J4 are done
+Status: proposal (2026-12-22), with three points [decided](#decided). Stages J1 to J5 are done and J6 is started
 ([progress](#progress)), except J4's checked-in seed ([left for before J7](#left-for-before-j7-a-checked-in-pair));
 everything else is still to do.
 It turns the direction in [self-hosted-jit.md](self-hosted-jit.md) into ordered work, and answers how
@@ -365,6 +365,30 @@ derives this from the classes it loads; a Kit analysis and an image section can 
 In the compiler 4833 call sites became direct and 2 with a known target did not. Where nothing tiers up, parsing and
 formatting the compiler took about 1.5% less CPU time (1201 to 1183 ms, one program); with tiering there is no
 difference, as hot code is the C++ JIT's, which does not use these facts. The gain is expected from inlining them in J6.
+
+**J6, first slice: registers.** `KIT_AOT_OPT=1` makes `kit build` pin hot IR registers to machine registers for
+whole bodies ([how](kit-jit-frames.md#registers-across-blocks)). It is the allocator alone, over IR registers and
+under the tier 0 templates, not yet SSA or a pipeline of its own. The compiler and the JIT built with it pass the
+language tests under GC verification and make the same images. CPU time in ms of built programs, best of 5, on a
+machine with other work on it, so read differences under 10% as noise:
+
+| | Tier 0, no tier-up | With pins | Tier 0 and the C++ JIT's tiers |
+|---|---|---|---|
+| `sort 20000` | 394 | 215 | 236 |
+| `licm` | 454 | 316 | 110 |
+| `collatz` | 674 | 423 | 370 |
+| `ssa` | 623 | 568 | 245 |
+| `collections` | 786 | 771 | 400 |
+| `primes` | 967 | 976 | 851 |
+| `strings` | 349 | 354 | 236 |
+| `binary_trees 16` | 606 | 648 | 554 |
+
+Building the compiler takes 5 to 10% longer. To beat tiered code, and so to be on by default, it needs what the
+C++ tiers have and it lacks: inlining (`collections`, `ssa`), and moving work out of loops (`licm`). Next:
+
+1. SSA from the described bodies, with phis as moves between the same registers the allocator now hands out.
+2. Inlining of direct and one-target calls, which the host has to describe callees for.
+3. Simplification, value numbering and loop-invariant code on the SSA.
 
 #### Left for before J7: a checked-in pair
 

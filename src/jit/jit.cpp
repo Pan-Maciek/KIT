@@ -56,6 +56,7 @@ JitOptions JitOptions::from_env() {
   env_flag("KIT_SSA", &o.ssa);
   env_flag("KIT_SHARE", &o.sharing);
   env_flag("KIT_UNIFORM", &o.uniform_fields);
+  env_flag("KIT_AOT_OPT", &o.aot_opt);
   env_flag("KIT_EXACT", &o.exact_calls);
   env_flag("KIT_CHECK_FACTS", &o.check_facts);
   if (const char* t = std::getenv("KIT_INLINE_MAX"); t && *t) o.inline_max_instrs = static_cast<uint32_t>(std::strtoul(t, nullptr, 10));

@@ -47,6 +47,7 @@ private fun compileBody(input: Input, layout: Layout, unsupported: ArrayList<Op>
     val framed = input.int() != 0
     val shared = input.int() != 0
     val fallible = input.int() != 0
+    val optimize = input.int() != 0
     val handlers = Array<Int>(input.int())
     for (i in handlers.indices) handlers[i] = input.int()
     val zeroed = Array<Int>(input.int())
@@ -54,24 +55,30 @@ private fun compileBody(input: Input, layout: Layout, unsupported: ArrayList<Op>
     val wide = readWideValues(input, registers)
     val blockCount = input.int()
     val blocks = ScopedArray<Int>(blockCount) { asm.label().id }
+    val assignment = if (optimize && handlers.size == 0) assign(input, registers, blockCount, wide) else null
+    val pinning = assignment != null
     using val body = BodyState(
         blocks, framed, frameSlots, 0, 0, ScopedArray<Int>(kRecord * 4), 0,
         shared, fallible, layout.frameBody, layout.framePool, ScopedArray<Int>(12), 0, shared && !framed,
-        wide, newRegCache(blockCount, handlers.size != 0), -1, 0, Cond.ne, false
+        wide, newRegCache(blockCount, registers, handlers.size != 0), -1, 0, Cond.ne, false
     )
+    if (assignment != null) assignment.pinTo(body.cache)
 
     val overflow = asm.label()
     val hot = asm.label()
     val resume = asm.label()
     prologue(layout, zeroed, registers, params, overflow)
-    if (framed) countCall(layout, hot, resume)
+    // Counting would send a hot body to the C++ JIT's code, which knows nothing of the pins.
+    if (framed && !pinning) countCall(layout, hot, resume)
+    if (assignment != null) loadPins(assignment.entry, 0)
+    var position = 0
     var failed: Op? = null
     for (block in 0..<blockCount) {
         asm.bind(body.label(block))
         body.block = block
         val isLoopHeader = input.int() != 0
         body.cache.enter(block, input.int())
-        if (isLoopHeader) countLoop(layout)
+        if (isLoopHeader && !pinning) countLoop(layout)
         val count = input.int()
         for (at in 0..<count) {
             val instr = input.instr()
@@ -79,7 +86,11 @@ private fun compileBody(input: Input, layout: Layout, unsupported: ArrayList<Op>
             body.cache.at = at
             body.cache.lastUse = instr.lastUse
             body.cache.defined = -1
-            val keeps = keepsCache(instr)
+            val call = if (isCall(instr.op)) input.call(isTryCall(instr.op)) else null
+            val table = if (instr.op == Op.Switch) input.switch() else null
+            val closure = if (instr.op == Op.ClosureNew) input.closure() else null
+            if (optimize) input.skipReads()
+            val keeps = keepsCache(instr, wide)
             // (A handler may read what a comparison leaves, however soon it is dead otherwise.)
             body.flagsOnly = instr.lastUse == at + 1 && at + 1 == count - 1 && handlers.size == 0 &&
                 input.branchesOn(instr.dst)
@@ -94,25 +105,43 @@ private fun compileBody(input: Input, layout: Layout, unsupported: ArrayList<Op>
                     storeDirty(count)  // what the next blocks read
                 }
             }
-            if (isCall(instr.op)) {
-                val site = input.call(isTryCall(instr.op))
-                if (failed == null) emitCall(instr, site, layout)
-            } else if (instr.op == Op.Switch) {
-                val table = input.switch()
+            val spills = assignment != null && !keeps
+            if (assignment != null && spills) {
+                storePins(assignment.before, position)
+                body.cache.pinsOn = false
+                body.cache.storesAtOnce = true
+            }
+            if (call != null) {
+                if (failed == null) emitCall(instr, call, layout)
+            } else if (table != null) {
                 if (failed == null) emitSwitch(instr, table)
-            } else if (instr.op == Op.ClosureNew) {
-                val site = input.closure()
-                if (failed == null) emitClosureNew(instr, site, layout)
+            } else if (closure != null) {
+                if (failed == null) emitClosureNew(instr, closure, layout)
             } else if (failed == null && !emit(instr, layout)) {
                 failed = instr.op
             }
-            if (!isCall(instr.op)) {  // [emitCall] leaves the cache as it should be
+            if (assignment != null && spills) {
+                body.cache.pinsOn = true
+                body.cache.storesAtOnce = false
+                loadPins(assignment.after, position)
+                // With the pins off a pinned register may have been put in a cache register, where the next
+                // such instruction would find what it held then. Everything live is in its slot by now.
+                body.cache.clear()
+            }
+            if (call == null) {  // [emitCall] leaves the cache as it should be
                 if (!keeps) {
                     body.cache.clear()
                 } else if (instr.dst != kNoReg && body.cache.defined != instr.dst) {
-                    body.cache.forget(instr.dst)  // the template wrote only the slot
+                    // The template wrote only the slot. (A move leaves the flags, which a `br` may still read.)
+                    val pinned = body.cache.pin(instr.dst)
+                    if (pinned >= 0) {
+                        mov(cacheRegister(pinned), slot(instr.dst))
+                    } else {
+                        body.cache.forget(instr.dst)
+                    }
                 }
             }
+            position++
         }
         body.cache.leave(block)
     }
@@ -122,7 +151,7 @@ private fun compileBody(input: Input, layout: Layout, unsupported: ArrayList<Op>
     }
     asm.bind(overflow)
     raiseOverflow(layout)
-    if (framed) callHot(layout, hot, resume)
+    if (framed && !pinning) callHot(layout, hot, resume)
     emitDeferred(layout)
     val pool = ArrayList<PoolSlot>()
     for (at in 0..<body.poolSize step 3) {
@@ -132,7 +161,7 @@ private fun compileBody(input: Input, layout: Layout, unsupported: ArrayList<Op>
     return CompiledBody(id, asm.finish(), asm.tableRefs(), pool, handlers)
 }
 
-private fun isCall(op: Op): Boolean =
+internal fun isCall(op: Op): Boolean =
     op == Op.Call || op == Op.CallIface || op == Op.ClosureCall || op == Op.EqVirt || op == Op.HashVirt ||
         isTryCall(op)
 

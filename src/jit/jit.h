@@ -69,6 +69,9 @@ struct JitOptions {
   // A trait accessor (`call.iface` of a getter or setter that every implementor backs with a stored field at one
   // offset) is compiled as a load or store at it, with no dispatch (docs/design/traits-and-composition.md §5A).
   bool uniform_fields = true;
+  // The Kit JIT keeps hot values in registers across blocks in precompiled code (jit/core Allocate.kit).
+  // Off: such code never tiers up, and has not yet been shown to beat the code that does.
+  bool aot_opt = false;
   // A trait call that only one method can answer, by the class declarations, is a direct call in tier 0 code.
   bool exact_calls = true;
   // At exit, check every type made against what exact_calls assumed.
@@ -83,7 +86,7 @@ struct JitOptions {
 
   // KIT_LOG=jit, KIT_JIT_DUMP=<fn name|*>, KIT_TIER_CALLS, KIT_TIER_LOOPS, KIT_T1_CALLS, KIT_T1_LOOPS, KIT_BET_SAMPLES,
   // KIT_INLINE (0: no inlining), KIT_INLINE_MAX (instructions of a callee), KIT_SSA (0: not through SSA), KIT_PIN (0: no loop registers),
-  // KIT_SHARE (0: no shared generic code), KIT_UNIFORM (0: no uniform-offset trait accessors), KIT_EXACT (0: no direct
+  // KIT_SHARE (0: no shared generic code), KIT_UNIFORM (0: no uniform-offset trait accessors), KIT_AOT_OPT (1: registers across blocks in built programs), KIT_EXACT (0: no direct
   // trait calls at tier 0), KIT_CHECK_FACTS.
   static JitOptions from_env();
 };

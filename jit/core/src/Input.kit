@@ -127,6 +127,13 @@ class Input(private val bytes: ReadOnlyArray<UByte>) {
 
     val hasMore: Boolean get() = at < bytes.size
 
+    /// Where the cursor is, for [seek].
+    val position: Int get() = at
+
+    fun seek(position: Int) {
+        at = position
+    }
+
     fun byte(): Int {
         val value = bytes[at].toInt()
         at++
@@ -198,7 +205,13 @@ class Input(private val bytes: ReadOnlyArray<UByte>) {
         return CallSite(selector, target, extra, args, okBlock, errBlock, int())
     }
 
-    /// Whether the next instruction, after one with nothing following it, is a `br` on `register`.
+    /// What follows every instruction, after all else, of a body to allocate registers for.
+    fun skipReads() {
+        val count = int()
+        at += count * 4
+    }
+
+    /// Whether the next instruction, after one that nothing but its reads follows, is a `br` on `register`.
     fun branchesOn(register: Int): Boolean {
         if (bytes[at] as Op != Op.Br) return false
         val start = at

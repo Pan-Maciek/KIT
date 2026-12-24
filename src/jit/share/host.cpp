@@ -8,6 +8,7 @@
 #include "jit/share/analysis.h"
 #include "jit/share/jit_internal.h"
 #include "jit/share/layout_offsets.h"
+#include "jit/share/reads.h"
 
 namespace kit {
 
@@ -383,6 +384,9 @@ bool JitImpl::describe_body(std::vector<uint8_t>& out, const FnBody& b) {
   w.u32(framed);
   w.u32(share);
   w.u32(fn.fallible);
+  // Built programs only so far: code that keeps registers for a whole body counts neither calls nor loops.
+  const bool optimize = precompiling && options.aot_opt;
+  w.u32(optimize);
   w.u32(static_cast<uint32_t>(fn.handlers.size()));
   for (const ExceptionHandler& h : fn.handlers) w.u32(h.handler_block);
   // The registers the prologue zeroes: those read before they are written, and the references.
@@ -435,6 +439,12 @@ bool JitImpl::describe_body(std::vector<uint8_t>& out, const FnBody& b) {
         describe_switch(w, fn.switches[static_cast<std::size_t>(in.imm)]);
       } else if (in.op == Op::ClosureNew) {
         describe_closure(*this, w, b, in);
+      }
+      if (optimize) {  // what it reads, for register allocation
+        std::vector<Reg> reads;
+        for_each_read(fn, in, [&](Reg r) { reads.push_back(r); });
+        w.u32(static_cast<uint32_t>(reads.size()));
+        for (const Reg r : reads) w.u32(r);
       }
     }
   }

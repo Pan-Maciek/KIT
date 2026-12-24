@@ -20,9 +20,14 @@ import kit.core.*
 // live there are in their slots.
 
 /// The cache registers: r8 to r11, rdi and rsi.
-private val kCacheSize = 6
+internal val kCacheSize = 6
 
-private fun cacheRegister(at: Int): Gp64 = when (at) {
+// A register [Assignment] pins has one of the cache registers for the whole body: that cache register is
+// left out of everything below, and the pinned register is always found in it, without a load or a store.
+// Around an instruction that may call, [emitBody] stores the live ones, turns the pins off so that the
+// template works on slots, and loads them again after it.
+
+internal fun cacheRegister(at: Int): Gp64 = when (at) {
     0 -> r8
     1 -> r9
     2 -> r10
@@ -48,9 +53,24 @@ scoped class RegCache(
     var lastUse: Int,
     /// The register [define] was last asked for.
     var defined: Int,
-    /// The body has handlers, which read slots: store every value at once.
-    val storesAtOnce: Boolean
+    /// Store every value at once: the body has handlers, which read slots, or the pins are off.
+    var storesAtOnce: Boolean,
+    /// Per IR register, the cache register pinned to it, or -1.
+    val pins: ScopedArray<Int>,
+    /// Per cache register, whether some IR register is pinned to it.
+    val taken: ScopedArray<Boolean>,
+    /// False while pinned registers are to be read from and written to their slots.
+    var pinsOn: Boolean
 ) {
+    /// The cache register pinned to `register`, or -1.
+    fun pin(register: Int): Int = if (pinsOn && register < pins.size) pins[register] else -1
+
+    fun pinTo(register: Int, k: Int) {
+        pins[register] = k
+        taken[k] = true
+        held[k] = -1
+    }
+
     fun clear() {
         for (k in 0..<kCacheSize) {
             held[k] = -1
@@ -60,6 +80,8 @@ scoped class RegCache(
     }
 
     fun find(register: Int): Int {
+        val pinned = pin(register)
+        if (pinned >= 0) return pinned
         for (k in 0..<kCacheSize) {
             if (held[k] == register) return k
         }
@@ -67,6 +89,7 @@ scoped class RegCache(
     }
 
     fun forget(register: Int) {
+        if (pin(register) >= 0) return
         val k = find(register)
         if (k >= 0) {
             held[k] = -1
@@ -77,10 +100,11 @@ scoped class RegCache(
     /// The cache register to give to a register none of them holds: a free one, one with a value nothing
     /// reads any more, or the least recently used.
     fun victim(): Int {
-        var k = 0
+        var k = -1
         for (i in 0..<kCacheSize) {
+            if (taken[i]) continue
             if (held[i] < 0 || (until[i] >= 0 && until[i] < at)) return i
-            if (used[i] < used[k]) k = i
+            if (k < 0 || used[i] < used[k]) k = i
         }
         return k
     }
@@ -109,11 +133,12 @@ scoped class RegCache(
     }
 }
 
-internal fun newRegCache(blocks: Int, handlers: Boolean): RegCache {
+internal fun newRegCache(blocks: Int, registers: Int, handlers: Boolean): RegCache {
     val cache = RegCache(
         ScopedArray<Int>(kCacheSize), ScopedArray<Int>(kCacheSize), ScopedArray<Int>(kCacheSize),
         ScopedArray<Boolean>(kCacheSize), 0,
-        ScopedArray<Int>(blocks * kCacheSize), 0, -1, -1, handlers
+        ScopedArray<Int>(blocks * kCacheSize), 0, -1, -1, handlers,
+        ScopedArray<Int>(registers) { -1 }, ScopedArray<Boolean>(kCacheSize), true
     )
     cache.clear()
     return cache
@@ -152,7 +177,7 @@ private fun take(register: Int): Int {
 /// take it over, so copy the value or use it at once. Only for code that always runs.
 context(asm: Assembler, body: BodyState)
 internal fun cached(register: Int): Gp64 {
-    val had = body.cache.find(register) >= 0
+    val had = body.cache.find(register) >= 0  // a pinned register always is
     val reg = cacheRegister(take(register))
     if (!had) mov(reg, slot(register))
     return reg
@@ -178,7 +203,8 @@ context(asm: Assembler, body: BodyState)
 internal fun fetchObject(instr: Instr, layout: Layout) {
     fetch(rax, instr.a)
     val k = body.cache.find(instr.a)
-    if (!body.cache.notNull[k]) {
+    // A pinned register changes its value without the cache seeing it, so it is tested every time.
+    if (body.cache.pin(instr.a) >= 0 || !body.cache.notNull[k]) {
         checkNotNull(instr, layout)
         body.cache.notNull[k] = true
     }
@@ -200,6 +226,7 @@ context(body: BodyState)
 internal fun defined(register: Int) {
     val cache = body.cache
     cache.defined = register
+    if (cache.pin(register) >= 0) return
     val k = cache.find(register)
     cache.notNull[k] = false
     cache.until[k] = cache.lastUse
@@ -210,6 +237,11 @@ context(asm: Assembler, body: BodyState)
 internal fun define(register: Int, src: Gp64) {
     val cache = body.cache
     cache.defined = register
+    val pinned = cache.pin(register)
+    if (pinned >= 0) {
+        mov(cacheRegister(pinned), src)
+        return
+    }
     if (cache.storesAtOnce) {
         mov(slot(register), src)
     } else if (cache.lastUse < 0) {
@@ -224,18 +256,17 @@ internal fun define(register: Int, src: Gp64) {
 
 /// Whether the code of `instr` calls nothing and leaves the cache registers alone. A wide value is never
 /// in a register.
-context(body: BodyState)
-internal fun keepsCache(instr: Instr): Boolean = when (instr.family) {
+internal fun keepsCache(instr: Instr, wide: WideValues): Boolean = when (instr.family) {
     Family.None -> when (instr.op) {
         Op.ConstI32, Op.ConstBool, Op.ConstI64, Op.ConstF64, Op.ConstNull, Op.Not, Op.NonNull, Op.ArrayLen,
             Op.FieldArrayLen, Op.StringLen, Op.Jmp, Op.Br, Op.Switch, Op.OptIsNone, Op.Ret, Op.RetErr -> true
-        Op.Default, Op.Mov -> !isWide(instr.dst)
-        Op.ClosureCap -> !isWide(instr.dst)
+        Op.Default, Op.Mov -> !wide.has(instr.dst)
+        Op.ClosureCap -> !wide.has(instr.dst)
         else -> false
     }
     Family.Convert -> isInlineConversion(instr.op)
-    Family.FieldLoad, Family.ArrayLoad -> instr.type != TypeKind.Param && !isWide(instr.dst)
-    Family.FieldStore, Family.ArrayStore -> instr.type != TypeKind.Param && !isWide(instr.c)
+    Family.FieldLoad, Family.ArrayLoad -> instr.type != TypeKind.Param && !wide.has(instr.dst)
+    Family.FieldStore, Family.ArrayStore -> instr.type != TypeKind.Param && !wide.has(instr.c)
     Family.Add, Family.Sub, Family.Mul, Family.Div, Family.And, Family.Or, Family.Xor, Family.Shl, Family.Shr,
         Family.Ushr, Family.Neg, Family.Eq, Family.Ne, Family.Lt, Family.Le, Family.Gt, Family.Ge -> true
     Family.Rem -> instr.type != TypeKind.F64

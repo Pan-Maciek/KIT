@@ -1,0 +1,312 @@
+package jit.core
+
+import jit.x64.*
+import kit.collection.*
+import kit.core.*
+
+// Register allocation across blocks: a few IR registers of a body get a machine register for all of it
+// (see the pins in RegCache.kit). Two registers that are never live at once may share one. The most
+// used in loops come first, counted against what storing and loading them around each call would cost.
+
+/// How many cache registers may be pinned. The templates need two of the rest.
+private val kPins = 4
+
+/// What a register has to be worth: one read or write in a loop. A body with no loop keeps its counters
+/// and so still tiers up, and its values are served well enough by the cache.
+private val kWorthPinning = 8
+
+/// The cache register of pin `pin`: from the last one, so that r8 and r9 stay with the cache.
+private fun pinRegister(pin: Int): Int = kCacheSize - 1 - pin
+
+/// The registers pinned in a body: `homes` pairs each with its pin. `before` and `after` have, for every
+/// instruction by its index in the body, the register each pin holds that is live there, or -1; `entry`
+/// the same for the body's entry.
+class Assignment(
+    val homes: ArrayList<Int>, val pinOf: ArrayList<Int>, val before: Array<Int>, val after: Array<Int>,
+    val entry: Array<Int>
+) {
+    fun pinTo(cache: RegCache) {
+        for (i in 0..<homes.size()) cache.pinTo(homes[i], pinRegister(pinOf[i]))
+    }
+}
+
+/// Stores the live pinned registers that `table` names for instruction `position`.
+context(asm: Assembler)
+internal fun storePins(table: Array<Int>, position: Int) {
+    for (pin in 0..<kPins) {
+        val register = table[position * kPins + pin]
+        if (register >= 0) mov(slot(register), cacheRegister(pinRegister(pin)))
+    }
+}
+
+context(asm: Assembler)
+internal fun loadPins(table: Array<Int>, position: Int) {
+    for (pin in 0..<kPins) {
+        val register = table[position * kPins + pin]
+        if (register >= 0) mov(cacheRegister(pinRegister(pin)), slot(register))
+    }
+}
+
+/// What allocation needs of a body: per instruction what it writes and reads, per block its
+/// instructions, its successors and whether a loop starts at it.
+private class Flow(
+    val starts: Array<Int>,  // of each block, the index of its first instruction, then the total
+    val dst: ArrayList<Int>,
+    val readStarts: ArrayList<Int>,
+    val reads: ArrayList<Int>,
+    val isMove: ArrayList<Boolean>,
+    val calls: ArrayList<Boolean>,  // the instruction may call: pins are stored and loaded around it
+    val successorStarts: Array<Int>,
+    val successors: ArrayList<Int>,
+    val headers: Array<Boolean>
+)
+
+/// Reads the blocks of the body at the cursor and leaves the cursor where it was. Null if it has a `.try`
+/// call, whose block ends in the call: there is no place to load the pins before it goes on.
+private fun scan(input: Input, blockCount: Int, wide: WideValues): Flow? {
+    val from = input.position
+    val starts = Array<Int>(blockCount + 1)
+    val successorStarts = Array<Int>(blockCount + 1)
+    val headers = Array<Boolean>(blockCount)
+    val flow = Flow(
+        starts, ArrayList<Int>(), ArrayList<Int>(), ArrayList<Int>(), ArrayList<Boolean>(),
+        ArrayList<Boolean>(), successorStarts, ArrayList<Int>(), headers
+    )
+    var tries = false
+    for (block in 0..<blockCount) {
+        headers[block] = input.int() != 0
+        input.int()
+        val count = input.int()
+        starts[block] = flow.dst.size()
+        successorStarts[block] = flow.successors.size()
+        for (at in 0..<count) {
+            val instr = input.instr()
+            if (isTryCall(instr.op)) tries = true
+            if (isCall(instr.op)) input.call(isTryCall(instr.op))
+            if (instr.op == Op.Switch) {
+                val table = input.switch()
+                flow.successors.add(table.fallback)
+                for (target in table.targets) flow.successors.add(target)
+            }
+            if (instr.op == Op.ClosureNew) input.closure()
+            if (instr.op == Op.Jmp) flow.successors.add(instr.b)
+            if (instr.op == Op.Br) {
+                flow.successors.add(instr.b)
+                flow.successors.add(instr.c)
+            }
+            flow.dst.add(instr.dst)
+            flow.isMove.add(instr.op == Op.Mov)
+            flow.calls.add(!keepsCache(instr, wide))
+            flow.readStarts.add(flow.reads.size())
+            val reads = input.int()
+            for (i in 0..<reads) flow.reads.add(input.int())
+        }
+    }
+    starts[blockCount] = flow.dst.size()
+    successorStarts[blockCount] = flow.successors.size()
+    flow.readStarts.add(flow.reads.size())
+    input.seek(from)
+    return if (tries) null else flow
+}
+
+private fun has(bits: Array<Long>, base: Int, at: Int): Boolean =
+    bits[base + at / 64] and (1L shl (at and 63)) != 0L
+
+private fun put(bits: Array<Long>, base: Int, at: Int) {
+    bits[base + at / 64] = bits[base + at / 64] or (1L shl (at and 63))
+}
+
+private fun drop(bits: Array<Long>, base: Int, at: Int) {
+    bits[base + at / 64] = bits[base + at / 64] and (-1L xor (1L shl (at and 63)))
+}
+
+/// What is live at the start of each block, `words` words for each.
+private fun liveness(flow: Flow, blockCount: Int, words: Int): Array<Long> {
+    val liveIn = Array<Long>(blockCount * words)
+    val live = Array<Long>(words)
+    var changed = true
+    while (changed) {
+        changed = false
+        for (k in 0..<blockCount) {
+            val block = blockCount - 1 - k
+            liveOut(flow, liveIn, block, live)
+            for (i in 0..<flow.starts[block + 1] - flow.starts[block]) {
+                step(flow, flow.starts[block + 1] - 1 - i, live)
+            }
+            for (w in 0..<words) {
+                if (liveIn[block * words + w] != live[w]) {
+                    liveIn[block * words + w] = live[w]
+                    changed = true
+                }
+            }
+        }
+    }
+    return liveIn
+}
+
+private fun liveOut(flow: Flow, liveIn: Array<Long>, block: Int, live: Array<Long>) {
+    for (w in 0..<live.size) live[w] = 0L
+    for (s in flow.successorStarts[block]..<flow.successorStarts[block + 1]) {
+        val base = flow.successors[s] * live.size
+        for (w in 0..<live.size) live[w] = live[w] or liveIn[base + w]
+    }
+}
+
+/// From what is live after the instruction to what is live before it.
+private fun step(flow: Flow, at: Int, live: Array<Long>) {
+    val dst = flow.dst[at]
+    if (dst != kNoReg) drop(live, 0, dst)
+    for (r in flow.readStarts[at]..<flow.readStarts[at + 1]) put(live, 0, flow.reads[r])
+}
+
+/// How much an instruction of each block counts: eight times as much for each loop around it, up to
+/// three. A loop is the blocks from a header to the last one that jumps back to it.
+private fun weights(flow: Flow, blockCount: Int): Array<Int> {
+    val depth = Array<Int>(blockCount)
+    for (header in 0..<blockCount) {
+        if (!flow.headers[header]) continue
+        var last = -1
+        for (block in header..<blockCount) {
+            for (s in flow.successorStarts[block]..<flow.successorStarts[block + 1]) {
+                if (flow.successors[s] == header) last = block
+            }
+        }
+        for (block in header..last) depth[block]++
+    }
+    return Array<Int>(blockCount) { 1 shl 3 * (if (depth[it] > 3) 3 else depth[it]) }
+}
+
+/// The registers to pin in the body at the cursor, or null if there is none. It does not move the cursor.
+fun assign(input: Input, registers: Int, blockCount: Int, wide: WideValues): Assignment? {
+    val flow = scan(input, blockCount, wide) ?: return null
+    val total = flow.dst.size()
+    val words = (registers + 63) / 64
+    if (words == 0) return null
+    val liveIn = liveness(flow, blockCount, words)
+
+    // What a register is worth: its reads and writes, less its stores and loads around calls.
+    val worth = Array<Int>(registers)
+    val weight = weights(flow, blockCount)
+    val live = Array<Long>(words)
+    for (block in 0..<blockCount) {
+        liveOut(flow, liveIn, block, live)
+        val count = flow.starts[block + 1] - flow.starts[block]
+        for (i in 0..<count) {
+            val at = flow.starts[block + 1] - 1 - i
+            val dst = flow.dst[at]
+            if (dst != kNoReg) worth[dst] += weight[block]
+            for (r in flow.readStarts[at]..<flow.readStarts[at + 1]) worth[flow.reads[r]] += weight[block]
+            if (flow.calls[at]) charge(worth, live, weight[block])  // loaded after it
+            step(flow, at, live)
+            if (flow.calls[at]) charge(worth, live, weight[block])  // stored before it
+        }
+    }
+
+    val candidates = ArrayList<Int>()
+    for (register in 0..<registers) {
+        if (!wide.has(register) && worth[register] >= kWorthPinning) candidates.add(register)
+    }
+    if (candidates.size() == 0) return null
+
+    // Where each candidate is in use: two points per instruction, its reads and then its write.
+    val slotOf = Array<Int>(registers) { -1 }
+    for (c in 0..<candidates.size()) slotOf[candidates[c]] = c
+    val span = (total * 2 + 63) / 64
+    val used = Array<Long>(candidates.size() * span)
+    for (block in 0..<blockCount) {
+        liveOut(flow, liveIn, block, live)
+        for (i in 0..<flow.starts[block + 1] - flow.starts[block]) {
+            val at = flow.starts[block + 1] - 1 - i
+            val dst = flow.dst[at]
+            markLive(used, span, slotOf, live, at * 2 + 1)
+            if (dst != kNoReg && slotOf[dst] >= 0) {
+                put(used, slotOf[dst] * span, at * 2 + 1)
+                // Templates write their result while they still read operands; a move does not.
+                if (!flow.isMove[at]) put(used, slotOf[dst] * span, at * 2)
+            }
+            step(flow, at, live)
+            markLive(used, span, slotOf, live, at * 2)
+        }
+    }
+
+    // The worthiest first, each to a pin whose registers it never meets, preferably that of a register
+    // it is moved to or from.
+    val pin = Array<Int>(registers) { -1 }
+    val busy = Array<Long>(kPins * span)
+    val done = Array<Boolean>(candidates.size())
+    val homes = ArrayList<Int>()
+    val pinOf = ArrayList<Int>()
+    for (n in 0..<candidates.size()) {
+        var best = -1
+        for (c in 0..<candidates.size()) {
+            if (!done[c] && (best < 0 || worth[candidates[c]] > worth[candidates[best]])) best = c
+        }
+        done[best] = true
+        val register = candidates[best]
+        var chosen = -1
+        val partner = movedWith(flow, register, pin)
+        if (partner >= 0 && fits(busy, partner * span, used, best * span, span)) chosen = partner
+        for (p in 0..<kPins) {
+            if (chosen < 0 && fits(busy, p * span, used, best * span, span)) chosen = p
+        }
+        if (chosen < 0) continue
+        for (w in 0..<span) busy[chosen * span + w] = busy[chosen * span + w] or used[best * span + w]
+        pin[register] = chosen
+        homes.add(register)
+        pinOf.add(chosen)
+    }
+
+    val before = Array<Int>(total * kPins) { -1 }
+    val after = Array<Int>(total * kPins) { -1 }
+    val entry = Array<Int>(kPins) { -1 }
+    for (block in 0..<blockCount) {
+        liveOut(flow, liveIn, block, live)
+        for (i in 0..<flow.starts[block + 1] - flow.starts[block]) {
+            val at = flow.starts[block + 1] - 1 - i
+            if (flow.calls[at]) holders(after, at, live, pin, homes)
+            step(flow, at, live)
+            if (flow.calls[at]) holders(before, at, live, pin, homes)
+        }
+        if (block == 0) holders(entry, 0, live, pin, homes)
+    }
+    return Assignment(homes, pinOf, before, after, entry)
+}
+
+private fun charge(worth: Array<Int>, live: Array<Long>, weight: Int) {
+    for (register in 0..<worth.size) {
+        if (has(live, 0, register)) worth[register] -= weight
+    }
+}
+
+private fun markLive(used: Array<Long>, span: Int, slotOf: Array<Int>, live: Array<Long>, point: Int) {
+    for (register in 0..<slotOf.size) {
+        if (slotOf[register] >= 0 && has(live, 0, register)) put(used, slotOf[register] * span, point)
+    }
+}
+
+private fun fits(busy: Array<Long>, at: Int, used: Array<Long>, from: Int, span: Int): Boolean {
+    for (w in 0..<span) {
+        if (busy[at + w] and used[from + w] != 0L) return false
+    }
+    return true
+}
+
+/// The pin of a register that a `mov` copies to or from `register`, or -1.
+private fun movedWith(flow: Flow, register: Int, pin: Array<Int>): Int {
+    for (at in 0..<flow.dst.size()) {
+        if (!flow.isMove[at] || flow.readStarts[at] == flow.readStarts[at + 1]) continue
+        val dst = flow.dst[at]
+        val source = flow.reads[flow.readStarts[at]]
+        if (dst == register && pin[source] >= 0) return pin[source]
+        if (source == register && dst != kNoReg && pin[dst] >= 0) return pin[dst]
+    }
+    return -1
+}
+
+/// Records at `position` of `table` which pinned register is live in each pin.
+private fun holders(table: Array<Int>, position: Int, live: Array<Long>, pin: Array<Int>, homes: ArrayList<Int>) {
+    for (i in 0..<homes.size()) {
+        val register = homes[i]
+        if (has(live, 0, register)) table[position * kPins + pin[register]] = register
+    }
+}

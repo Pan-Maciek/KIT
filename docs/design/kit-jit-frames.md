@@ -142,7 +142,25 @@ It is a cache with write-back, as in the C++ templates:
 - Jumps are padded so that none crosses or ends on a 32-byte boundary, and code is aligned to 32 bytes
   (`Assembler.padsJumps`, the JCC erratum).
 
-Tier 0 of neither compiler carries a value around a loop in a register: the C++ templates do that from tier 2.
+Without `KIT_AOT_OPT`, neither compiler's tier 0 carries a value around a loop in a register: the C++ templates do
+that from tier 2.
+
+## Registers across blocks
+
+`kit build` with `KIT_AOT_OPT=1` also pins up to four IR registers each to one of the cache registers (`rsi`, `rdi`,
+`r11`, `r10`) for a whole body ([Allocate.kit](../../jit/core/src/Allocate.kit)). The templates do not change: the
+cache answers for a pinned register with no load and no store.
+
+- **What is pinned.** Registers that are read or written in a loop, not wide, worth more than the loads and stores
+  they cost around calls. Two that are never live at once may share a pin. A loop-free body gets none.
+- **Around a call.** Before an instruction that may call (all that `keepsCache` does not list), the live pinned
+  registers are stored, the pins are off while the template runs on slots, and the live ones are loaded again. So
+  the GC, stack traces and callees see what they always did.
+- **Liveness** comes from what each instruction reads, which the host sends (`for_each_read`), so Kit keeps no
+  second table of operands.
+- **No pins** in a body with handlers or a `.try` call.
+- **No counters** in a body with pins: the C++ JIT's code would not know of them, so it never tiers up. That is why
+  the option is off by default.
 
 ## Exceptions
 

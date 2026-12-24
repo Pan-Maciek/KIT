@@ -1,0 +1,96 @@
+// Loops whose values stay in registers across blocks and calls (KIT_AOT_OPT, jit/core Allocate.kit).
+import kit.io.*
+
+// A branch on an absent optional, which only the branch reads, in a loop.
+fun optionals(limit: Int): Int {
+    var best: Int? = null
+    for (i in 1..<limit) {
+        if (i % 7 > (best ?: -1)) best = i
+    }
+    return best ?: 0
+}
+
+trait Named {
+    val name: Int
+}
+
+class Item(n: Int) : Named {
+    override val name: Int = n
+}
+
+// A trait accessor reads a register that is assigned between one read and the next, with no branch
+// in between.
+fun accessors(a: Named, b: Named, n: Int): Int {
+    var sum = 0
+    var at = a
+    for (i in 0..<n) {
+        sum += at.name
+        at = b
+        sum += at.name
+        at = a
+    }
+    return sum
+}
+
+// References and counters that live across calls which collect.
+class Node(val value: Int, val next: Node?)
+
+fun cons(value: Int, next: Node?): Node {
+    val garbage = Array<Long>(500)
+    garbage[value % 500] = value.toLong()
+    return Node(value + garbage[value % 500].toInt() - value, next)
+}
+
+fun lists(n: Int): Long {
+    var total = 0L
+    var head: Node? = null
+    var i = 0
+    while (i < n) {
+        head = cons(i, head)
+        var at: Node? = head
+        var steps = 0
+        while (at != null && steps < 4) {
+            total += at.value.toLong()
+            at = at.next
+            steps++
+        }
+        i++
+    }
+    return total
+}
+
+// More values than there are registers to pin.
+fun pressure(a: Array<Int>, rounds: Int): Int {
+    var p = 1
+    var q = 2
+    var r = 3
+    var s = 5
+    var t = 7
+    var u = 11
+    for (i in 0..<rounds) {
+        val j = i % a.size
+        a[j] = a[j] + p * q + r * s + t * u
+        val carry = p
+        p = q
+        q = r
+        r = s
+        s = t
+        t = u
+        u = carry + a[j] % 13
+    }
+    return p + q + r + s + t + u
+}
+
+fun outside(a: Array<Int>, n: Int): Int {
+    var s = 0
+    for (i in 0..<n) s += a[i]
+    return s
+}
+
+fun main() {
+    println(optionals(100))
+    println(accessors(Item(1), Item(1000), 100))
+    println(lists(30000))
+    println(pressure(Array<Int>(17) { i -> i }, 1000))
+    println(outside(arrayOf(1, 2, 3), 5))
+}
