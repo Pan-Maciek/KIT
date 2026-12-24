@@ -28,6 +28,19 @@ class MemberLookup(private val prog: Program, private val instantiation: Instant
     internal fun enableCache() {
         cacheEnabled = true
     }
+    private val topCache = HashMap<Symbol, ArrayList<Overload>>()
+
+    // The candidates of the top-level functions `set`, all of them called `name`. Functions are only added to a set,
+    // each with its parameters complete.
+    fun topOverloads(name: Symbol, set: List<FunSym>): ArrayList<Overload> {
+        val cached = topCache[name]
+        if (cached != null && cached.size() == set.size()) return cached
+        val out = ArrayList<Overload>()
+        for (f in set) out.add(Overload(f, paramTypes(f), null))
+        topCache[name] = out
+        return out
+    }
+
     // The methods `c` declares that override checks and slots cover.
     internal fun declaredMethods(c: ClassSym): ArrayList<FunSym> {
         val out = ArrayList<FunSym>()
@@ -176,7 +189,8 @@ class MemberLookup(private val prog: Program, private val instantiation: Instant
     }
 
     internal fun declaredByArity(c: ClassSym, name: String, arity: Int): FunSym? {
-        for (m in c.methods) if (m.name == name && m.params.size() == arity) return m
+        val named = c.methodsCalled(name)
+        if (named != null) for (m in named) if (m.params.size() == arity) return m
         return c.methodNamed(name)
     }
 
@@ -228,7 +242,7 @@ class MemberLookup(private val prog: Program, private val instantiation: Instant
     }
 
     private fun declaresMethod(c: ClassSym, name: String): Boolean {
-        for (m in c.methods) if (m.name == name) return true
+        if (c.methodsCalled(name) != null) return true
         val def = c.genericDef
         for (g in if (def != null) def.genericDefs else c.genericDefs) if (g.name == name) return true
         return false
@@ -238,8 +252,8 @@ class MemberLookup(private val prog: Program, private val instantiation: Instant
     // equal by type arguments are both kept, so a call is ambiguous.
     private fun addMethods(c: ClassSym, name: String, out: ArrayList<Overload>, seen: HashSet<String>) {
         val keys = ArrayList<String>()
-        for (m in c.methods) {
-            if (m.name != name) continue
+        val named = c.methodsCalled(name)
+        if (named != null) for (m in named) {
             val types = paramTypes(m)
             val key = sigKey(types, m.ownTypeParams, m.contextCount)
             if (key !in seen) out.add(Overload(m, types, c))

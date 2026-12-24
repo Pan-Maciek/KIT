@@ -20,7 +20,24 @@ class ImageClassInfo(
     val superInterfaceIndices: ArrayList<Int>,
     val vtable: ArrayList<ImageVSlot>,
     val ifaceImpls: ArrayList<ImageIfaceImpl>
-)
+) {
+    // `vtable` by name and signature, and by name alone (-1 when a name has several slots); filled once it is sorted.
+    private val slotsBySig = HashMap<String, Int>()
+    private val slotsByName = HashMap<String, Int>()
+
+    fun indexSlots() {
+        for (i in 0..<vtable.size()) {
+            val slot = vtable[i]
+            val name = slot.method.name
+            slotsByName[name] = if (name in slotsByName) -1 else i
+            slotsBySig[name + slot.sig] = i
+        }
+    }
+
+    // Only calls may omit a signature, and then the name must be unambiguous.
+    fun findSlot(method: String, sig: String?): Int =
+        (if (sig == null) slotsByName[method] else slotsBySig[method + sig]) ?: -1
+}
 
 class ImageFnInfo(
     val callCalleeIndices: ArrayList<Int>,
@@ -41,6 +58,30 @@ class ImageIndex(val img: ImgImage) {
 
     val classInfos = ArrayList<ImageClassInfo>()
     val fnInfos = ArrayList<ImageFnInfo>()
+
+    // Field names to indices, built for the classes and structs that are asked about. Fields do not change.
+    private val classFields = HashMap<Int, HashMap<String, Int>>()
+    private val structFields = HashMap<Int, HashMap<String, Int>>()
+
+    fun findClassField(cls: Int, name: String): Int {
+        val byName = classFields.getOrPut(cls) {
+            val out = HashMap<String, Int>()
+            val fields = img.classes[cls].fields
+            for (k in 0..<fields.size()) if (fields[k].name !in out) out[fields[k].name] = k
+            out
+        }
+        return byName[name] ?: -1
+    }
+
+    fun findStructField(st: Int, name: String): Int {
+        val byName = structFields.getOrPut(st) {
+            val out = HashMap<String, Int>()
+            val fields = img.structs[st].fields
+            for (k in 0..<fields.size()) if (fields[k].name !in out) out[fields[k].name] = k
+            out
+        }
+        return byName[name] ?: -1
+    }
 
     fun findClass(name: String): Int = classMap[name] ?: -1
 
@@ -118,7 +159,7 @@ internal fun operandInfo(ix: ImageIndex, f: ImgFunction): ImageFnInfo {
         } else {
             val clsIdx = ix.findClass(ci.callee)
             callCallee.add(clsIdx)
-            callSlot.add(if (clsIdx < 0) -1 else findVMethodSlot(ix.classInfos[clsIdx], ci.method, if (ci.sig.isEmpty()) null else ci.sig))
+            callSlot.add(if (clsIdx < 0) -1 else ix.classInfos[clsIdx].findSlot(ci.method, if (ci.sig.isEmpty()) null else ci.sig))
         }
     }
     val memCls = ArrayList<Int>()
@@ -132,23 +173,8 @@ internal fun operandInfo(ix: ImageIndex, f: ImgFunction): ImageFnInfo {
             sIdx = ix.findStruct(mr.cls)
         }
         if (!mr.field.isEmpty()) {
-            if (sIdx >= 0) {
-                val fields = img.structs[sIdx].fields
-                for (k in 0..<fields.size()) {
-                    if (fields[k].name == mr.field) {
-                        fIdx = k
-                        break
-                    }
-                }
-            } else if (cIdx >= 0) {
-                val fields = img.classes[cIdx].fields
-                for (k in 0..<fields.size()) {
-                    if (fields[k].name == mr.field) {
-                        fIdx = k
-                        break
-                    }
-                }
-            }
+            if (sIdx >= 0) fIdx = ix.findStructField(sIdx, mr.field)
+            else if (cIdx >= 0) fIdx = ix.findClassField(cIdx, mr.field)
         }
         memCls.add(cIdx)
         memSt.add(sIdx)
@@ -221,6 +247,7 @@ private fun addDeclaredSlots(ix: ImageIndex, ci: Int) {
     slots.sortWith { a, b ->
         if (a.method.name != b.method.name) a.method.name.compareTo(b.method.name) else a.sig.compareTo(b.sig)
     }
+    ix.classInfos[ci].indexSlots()
 }
 
 // What a class's implementation of each interface slot is: an explicit entry, else the interface's default method.
@@ -243,7 +270,7 @@ private fun resolveIfaceImpls(ix: ImageIndex, ci: Int) {
             iiDst.implIndices.add(-1)
         }
         for (e in iiSrc.entries) {
-            val slot = findVMethodSlot(ifaceInfo, e.name, e.sig)
+            val slot = ifaceInfo.findSlot(e.name, e.sig)
             if (slot < 0) {
                 ix.errors.add("class '${c.name}': interface '${iiSrc.iface}' declares no virtual method '${e.name}${e.sig}'")
                 continue
@@ -263,20 +290,4 @@ private fun resolveIfaceImpls(ix: ImageIndex, ci: Int) {
             iiDst.implIndices[k] = ifaceInfo.vtable[k].implIndex
         }
     }
-}
-
-// Only calls may omit a signature, and then the name must be unambiguous.
-private fun findVMethodSlot(info: ImageClassInfo, method: String, sig: String?): Int {
-    var match = -1
-    for (i in 0..<info.vtable.size()) {
-        val vm = info.vtable[i]
-        if (vm.method.name != method) continue
-        if (sig != null) {
-            if (vm.sig == sig) return i
-            continue
-        }
-        if (match >= 0) return -1
-        match = i
-    }
-    return match
 }

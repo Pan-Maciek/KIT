@@ -16,9 +16,17 @@ internal fun funAllTypeParams(fn: FunSym?): ArrayList<TypeParamSym> {
 internal fun lowBits(count: Int): UInt = (1u shl count) - 1u
 
 // A direct function signature includes the receiver; a virtual declaration
-// signature excludes it.
+// signature excludes it. Made once per definition: nothing changes a signature after it is built.
 private fun openIrFunctionSignature(fn: FunSym, direct: Boolean): IrSignature {
     val d = fn.definition()
+    val cached = if (direct) d.irDirectSig else d.irMemberSig
+    if (cached != null) return cached
+    val sig = buildSignature(d, direct)
+    if (direct) d.irDirectSig = sig else d.irMemberSig = sig
+    return sig
+}
+
+private fun buildSignature(d: FunSym, direct: Boolean): IrSignature {
     val parts = ArrayList<IrType>()
     if (direct) {
         val tv = d.thisVar

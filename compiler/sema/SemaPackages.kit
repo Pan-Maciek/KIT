@@ -111,6 +111,9 @@ class PackageResolver(val checker: Checker) {
         return canSee(prog.moduleOf(loc.fileId), dm)
     }
 
+    // What `topKey` has found, by file and name. Ambiguities are not kept: each use reports its own.
+    private val topKeys = HashMap<Int, HashMap<String, String>>()
+
     // The qualified name a simple top-level name refers to in the file of
     // `loc`: an explicit import, then the file's own package, then star
     // imports (more than one match is ambiguous), then the root package.
@@ -120,10 +123,16 @@ class PackageResolver(val checker: Checker) {
         if (fi !in 0..<prog.files.size()) return name
         val al = checker.packageScope.importAliases[fi][name]
         if (al != null) return al
+        val resolved = topKeys.getOrPut(fi) { HashMap<String, String>() }
+        val known = resolved[name]
+        if (known != null) return known
         val file = prog.files[fi]
         if (!file.pkg.isEmpty()) {
             val own = "${file.pkg}.$name"
-            if (visibleName(own, loc)) return own
+            if (visibleName(own, loc)) {
+                resolved[name] = own
+                return own
+            }
         }
         var found = ""
         for (imp in file.imports) {
@@ -137,6 +146,8 @@ class PackageResolver(val checker: Checker) {
                 return found
             }
         }
-        return if (found.isEmpty()) name else found
+        val key = if (found.isEmpty()) name else found
+        resolved[name] = key
+        return key
     }
 }

@@ -46,6 +46,7 @@ enum class SemTypeKind(val sourceName: String, val irName: String, val integerBi
 // What is computed once for a type.
 class TypeCache {
     var ir: IrType? = null
+    var twin: SemType? = null
 }
 
 sealed trait SemType {
@@ -56,6 +57,10 @@ sealed trait SemType {
     var irCache: IrType?  // irTypeOf(this), computed on first use (types are interned)
         get() = cache.ir
         set(v) { cache.ir = v }
+    // This type with the other nullability, once TypeContext has made it.
+    var twin: SemType?
+        get() = cache.twin
+        set(v) { cache.twin = v }
 
     // Same type; compound kinds also compare their payload.
     operator fun equals(other: SemType): Boolean = kind == other.kind && nullable == other.nullable

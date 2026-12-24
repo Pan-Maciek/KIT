@@ -249,9 +249,8 @@ class CallChecker(val body: BodyChecker) {
         if (fn == null && calleeSym.isValid()) {
             val set = checker.topLevel.overloads.getOrNull(calleeSym)
             if (set != null && set.size() > 1) {
-                val cands = ArrayList<Overload>()
-                for (f in set) cands.add(Overload(f, checker.members.paramTypes(f), null))
-                val r = body.genericCall.chooseOverload(body, name, c.loc, c.typeArgs, c.args, cands,
+                val r = body.genericCall.chooseOverload(body, name, c.loc, c.typeArgs, c.args,
+                    checker.members.topOverloads(calleeSym, set),
                     expected) ?: return tc.errorT
                 checker.packages.checkTopAccess(r.fn.fileId, r.fn.visibility, r.fn.name, c.loc)
                 return finishGenericCall(c, r.fn, false, r.argsChecked)

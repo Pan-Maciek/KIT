@@ -201,21 +201,29 @@ class TypeContext {
 
     private fun withNullability(t: SemType, nullable: Boolean): SemType {
         if (t.nullable == nullable) return t
-        return when (t) {
+        // Types are interned, so each has one twin of the other nullability, and is the twin of that one.
+        var r = t.twin
+        if (r == null) {
+            r = internTwin(t, nullable)
+            t.twin = r
+            if (r !== t) r.twin = t
+        }
+        // A set's name may have been given after the twin was made.
+        if (t is ClassType && t.errors != null && !t.setName.isEmpty()) (r as ClassType).setName = t.setName
+        return r
+    }
+
+    private fun internTwin(t: SemType, nullable: Boolean): SemType =
+        when (t) {
             is SimpleType -> simple(t.kind, nullable)
             is WidthType -> widthType(t.width, t.isUnsigned(), nullable)
-            is ClassType -> {
-                val r = internClass(t.cls, nullable, t.errors, t.errorParams)
-                if (t.errors != null && !t.setName.isEmpty()) (r as ClassType).setName = t.setName
-                r
-            }
+            is ClassType -> internClass(t.cls, nullable, t.errors, t.errorParams)
             is ArrayType -> internArray(t.elem, t.arrayKind, nullable, t.scoped)
             is ParamType -> internParam(t.tp, nullable)
             is FuncType -> internFunc(t.params, t.ret, nullable, t.errors)
             is RangeType -> t
             is StructType -> intern(StructType(nextTypeId, t.cls, nullable))
         }
-    }
 
     fun nullable(t: SemType): SemType = when (t.kind) {
         SemTypeKind.Error, SemTypeKind.Nothing, SemTypeKind.Unit,
