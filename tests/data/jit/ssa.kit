@@ -76,6 +76,22 @@ fun empty(a: Array<Int>?, n: Int): Int {
     return s
 }
 
+// A field of an object that only its type says is not null moves out of the loop with its test, also
+// ahead of a loop that runs no times; not if the loop writes it.
+fun makeCell(value: Int): Cell = Cell(value)
+
+fun returned(n: Int): Int {
+    val fixed = makeCell(3)
+    val counted = makeCell(0)
+    var s = 0
+    for (i in 0..<n) s += fixed.value * 13
+    for (i in 0..<n) {
+        s += counted.value
+        counted.value++
+    }
+    return s
+}
+
 fun beyond(a: Array<Int>): Int {
     var at = 0
     var before = 0
@@ -96,5 +112,7 @@ fun main() {
     println(aliased(shared, shared, 100))
     println(aliased(Cell(5), Cell(0), 100))
     println(empty(null, 0))
+    println(returned(0))
+    println(returned(100))
     println(beyond(Array<Int>(9) { i -> i }))
 }

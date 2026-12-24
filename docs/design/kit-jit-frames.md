@@ -134,6 +134,9 @@ It is a cache with write-back, as in the C++ templates:
 
 ## Instructions
 
+- `popcount`, `leadingZeros` and `trailingZeros` are calls of C functions in the IR. The host describes such a call
+  as a `BitOp` of its argument, which is one instruction or a few here, and arithmetic to the optimizer. The C++
+  JIT calls the function.
 - A comparison whose only reader is the `br` after it just sets the flags.
 - Constant operands are immediates. Division and remainder by a constant multiply by a reciprocal or shift
   ([DivideConstant.kit](../../jit/core/src/DivideConstant.kit)), except by 0, 1, -1 and the smallest value.
@@ -152,7 +155,8 @@ that from tier 2.
 cache answers for a pinned register with no load and no store.
 
 - **What is pinned.** Registers that are read or written in a loop, not wide, worth more than the loads and stores
-  they cost around calls. Two that are never live at once may share a pin. A loop-free body gets none.
+  they cost around calls, and live where the cache starts empty: the cache follows a value into a block with one
+  predecessor, emitted before it. Two that are never live at once may share a pin. A loop-free body gets none.
 - **Around a call.** Before an instruction that may call (all that `keepsCache` does not list), the live pinned
   registers are stored, the pins are off while the template runs on slots, and the live ones are loaded again. So
   the GC, stack traces and callees see what they always did.
@@ -175,7 +179,9 @@ Before pinning, a body with a loop, no handler and no `.try` call is rewritten
   operands; a body where they differ is left alone.
 - **Passes.** Trivial phis go; arithmetic that cannot fail and lengths are reused from dominating blocks, loads
   within a block; a null check already made is dropped; what a loop computes afresh each time moves to its
-  preheader, if it cannot fail there; unused values go.
+  preheader, if it cannot fail there; unused values go. A field or length also moves ahead of its loop when only
+  its register's type says the object is not null, as after a call: that is the Kit compiler's promise, which the
+  verifier does not check, so the moved load keeps its test.
 - **Back to registers.** A value takes the register it was made from where nothing else live needs it, else a new
   one in a slot past the frame's own. Phis left in different registers become moves on their edges.
 - **What the host is told.** The code comes with how many slots it adds and which of them hold references; the

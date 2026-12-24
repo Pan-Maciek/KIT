@@ -70,7 +70,7 @@ private fun compileBody(
         blocks = addPreheaders(blocks)
         val inlined = inline(blocks, input, callees, frameSlots, wide)
         var references = facts.references
-        var nonNull = facts.nonNullParams
+        var nonNull = facts.nonNullRegisters
         var values = registers
         if (inlined.registers > frameSlots) {
             blocks = layout(blocks)
@@ -79,11 +79,11 @@ private fun compileBody(
                 if (it < registers) facts.references[it]
                 else it >= frameSlots && inlined.references[it - frameSlots]
             }
-            nonNull = Array<Boolean>(values) { it < registers && facts.nonNullParams[it] }
+            nonNull = Array<Boolean>(values) { it < registers && facts.nonNullRegisters[it] }
         }
         val ssa = buildSsa(blocks, values, wide, references)
         if (ssa != null) {
-            optimizeSsa(ssa, wide, nonNull)
+            optimizeSsa(ssa, wide, nonNull, params)
             val lowered = lower(ssa, wide, if (values > frameSlots) values else frameSlots)
             blocks = lowered.blocks
             newReferences = lowered.newReferences
@@ -228,14 +228,14 @@ private fun compileBody(
 }
 
 /// What allocating registers needs to know of them.
-private class RegisterFacts(val references: Array<Boolean>, val nonNullParams: Array<Boolean>)
+private class RegisterFacts(val references: Array<Boolean>, val nonNullRegisters: Array<Boolean>)
 
 private fun readFacts(input: Input, registers: Int): RegisterFacts {
     val references = Array<Boolean>(registers)
-    val nonNullParams = Array<Boolean>(registers)
+    val nonNullRegisters = Array<Boolean>(registers)
     for (r in input.reads()) references[r] = true
-    for (r in input.reads()) nonNullParams[r] = true
-    return RegisterFacts(references, nonNullParams)
+    for (r in input.reads()) nonNullRegisters[r] = true
+    return RegisterFacts(references, nonNullRegisters)
 }
 
 private fun hasTry(blocks: ArrayList<Block>): Boolean {

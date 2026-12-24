@@ -418,11 +418,28 @@ alone and SSA alone each did, and the live heap after a collection reached 33 MB
 [clear dead reference slots](kit-jit-frames.md#registers-across-blocks) before what may collect, and the live heap
 and collections are those of tier 0. [`tools/bench.py`](../../tools/bench.py) reruns the tables above.
 
+**J6, loads ahead of loops.** `licm` kept `scale.factor` in its loop, as `scale` came from a call, and pins went to
+values that the cache already carried ([what moves](kit-jit-frames.md#ssa-form),
+[what is pinned](kit-jit-frames.md#registers-across-blocks)). CPU time in ms, `tools/bench.py`:
+
+| | Tier 0, no tier-up | `KIT_AOT_OPT` | Tier 0 and the C++ JIT's tiers |
+|---|---|---|---|
+| `licm` | 440 | 108 | 109 |
+| `collections` | 692 | 188 | 375 |
+| `ssa` | 608 | 340 | 238 |
+| `collatz` | 668 | 405 | 366 |
+| `sort` | 376 | 217 | 231 |
+| `primes` | 547 | 448 | 470 |
+| `strings` | 306 | 209 | 205 |
+| `binary_trees` | 419 | 436 | 424 |
+
+`ssa` is the one well behind.
+
 Next:
 
 1. Inline what the loops of real programs call and this cannot: callees with loops, closures, fallible callees and
    calls inside copies. Calls that may fail after a write need the site table to record inlined callers.
-2. More simplification on the SSA: value numbering of loads across blocks, bounds checks, induction variables (`licm`).
+2. More simplification on the SSA: value numbering of loads across blocks, bounds checks, induction variables (`ssa`).
    The call a copy leaves for counts as a write, so loads are not hoisted out of loops with inlined code.
 
 #### Left for before J7: a checked-in pair

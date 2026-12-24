@@ -175,9 +175,20 @@ fun assign(blocks: ArrayList<Block>, registers: Int, wide: WideValues): Assignme
         }
     }
 
+    // A block starts with what the cache held at the end of its only predecessor, if that was emitted before
+    // it. A register that is never live where the cache starts empty is served by it, and would take a pin from
+    // one that is.
+    val crosses = Array<Long>(words)
+    for (block in 0..<blockCount) {
+        val pred = blocks[block].pred
+        if (pred >= 0 && pred < block) continue
+        for (w in 0..<words) crosses[w] = crosses[w] or liveIn[block * words + w]
+    }
     val candidates = ArrayList<Int>()
     for (register in 0..<registers) {
-        if (!wide.has(register) && worth[register] >= kWorthPinning) candidates.add(register)
+        if (!wide.has(register) && worth[register] >= kWorthPinning && has(crosses, 0, register)) {
+            candidates.add(register)
+        }
     }
     if (candidates.size() == 0) return null
 
