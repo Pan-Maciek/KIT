@@ -230,17 +230,8 @@ private fun packedIntegerWidth(t: IrType, unsignedOnly: Boolean): Int {
         return t.width
     }
     if (t !is IrNamed || t.nullable) return 0
-    return when (t.base) {
-        "u8" -> 8
-        "u16" -> 16
-        "u32" -> 32
-        "u64" -> 64
-        "i8" -> if (unsignedOnly) 0 else 8
-        "i16" -> if (unsignedOnly) 0 else 16
-        "i32" -> if (unsignedOnly) 0 else 32
-        "i64" -> if (unsignedOnly) 0 else 64
-        else -> 0
-    }
+    val kind = primitiveTypeKind(t.base) ?: return 0
+    return if (unsignedOnly && !kind.unsigned) 0 else kind.integerBits
 }
 
 private fun verifyPackedFieldWidth(vc: VerifyContext, t: IrType): Int {

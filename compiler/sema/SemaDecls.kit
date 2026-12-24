@@ -17,15 +17,15 @@ internal fun primitiveSpelling(n: String): String = when (n) {
 
 internal fun isBuiltinTypeName(n: String): Boolean {
     val name = primitiveSpelling(n)
-    for (k in SemTypeKind.entries) if (k.sourceName == name && k.storageBytes() != 0) return true
-    return when (name) {
-        "Unit", "Nothing", "String", "Any", "Float" -> true
-        else -> arrayKindByName(name) != null || constrainedWidth(n) != 0
-    }
+    // The kinds a name alone denotes are spelled by their `sourceName`; the others have none that is an identifier.
+    for (k in SemTypeKind.entries) if (k.sourceName == name) return true
+    // `Float` is kept for a future 32-bit type.
+    return name == "Float" || arrayKindByName(name) != null || constrainedWidth(n) != 0
 }
 
+// What the IR cannot use for a class of the program.
 private fun isReservedIrTypeName(n: String): Boolean =
-    isIrPrimitiveName(n) || n == "ref" || n == "void" || n == "String" || n == "fn" || n == "__kit_cell"
+    isIrReservedTypeName(n) || n == "String" || n == "__kit_cell"
 
 private fun compareLoc(a: SourceLoc, b: SourceLoc): Ordering {
     if (a.fileId != b.fileId) return a.fileId.compareTo(b.fileId)

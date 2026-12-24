@@ -81,17 +81,13 @@ Ordered so ready work compounds without being invalidated by upcoming designs.
    structured IR types in lowering, operator metadata on `BinaryOp`, sealed member-call targets,
    shared primitive and width metadata, enum-based visibility/layout/effect flags, diagnostic
    dedup sets, one `desugared` link on `Expr`, a shared built-in property table (`BuiltinProp`),
-   and `ArrayKind.entries`-derived array-kind lookups. Remaining, roughly in order of payoff:
+   `ArrayKind.entries`-derived array-kind lookups, reserved names and IR primitive tables derived from
+   `SemTypeKind.entries` and `TypeKind.entries`, a generic AST child walker, and lookup indexes in
+   sema, lowering and the image index. Remaining, roughly in order of payoff:
    1. A registry of well-known std declarations instead of name + `isStdlib` lookups.
-   2. Derive the remaining primitive tables (reserved names, generated op-table spelling) from
-      `SemTypeKind.entries` / `TypeKind.entries`.
-   3. Typed modifiers and declaration sites in the parser: replace `DeclMods` bools, the
+   2. Typed modifiers and declaration sites in the parser: replace `DeclMods` bools, the
       string modifier ladder and the duplicated soft-keyword lists in `ParserCursor`/`Lexer`/
       `Completion` with `DeclSite` (`TopLevel`/`Member`) and a `Modifier` lookup.
-   4. A generic AST child walker.
-   5. Lookup indexes in sema, lowering, image writer and linker: overload lists in
-      `MemberLookup`, nullability twins, `topKey`/overload caches, cached IR signatures,
-      per-class field maps and vtable/field lookup in the image writer and linker.
 3. **Independent compiler projects:** extract common semantics, compiler IR, frontend, image,
    tooling and CLI projects; keep the assembler independent
    ([self-hosted-jit.md §5](design/self-hosted-jit.md)). *Medium.*

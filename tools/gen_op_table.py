@@ -199,27 +199,43 @@ def generate() -> str:
     add("import kit.collection.*")
     add("import kit.core.*")
     add("")
-    def enum_lines(header: str, entries: list[str]) -> None:
+    def enum_lines(header: str, entries: list[str], per_line: int = 6) -> None:
         add(header)
-        for at in range(0, len(entries), 6):
-            add("    " + ", ".join(entries[at:at + 6]) + ("," if at + 6 < len(entries) else ""))
+        for at in range(0, len(entries), per_line):
+            end = at + per_line
+            add("    " + ", ".join(entries[at:end]) + ("," if end < len(entries) else ""))
 
     # TypeKind values the verifier spells in words; the rest are the lowercased name.
     words = {"Param": "type parameter", "Opt": "optional value"}
+
+    def type_kind_entry(name: str) -> str:
+        integer = re.fullmatch(r"([IU])([0-9]+)", name)
+        bits = integer.group(2) if integer else "0"
+        unsigned = "true" if integer and integer.group(1) == "U" else "false"
+        return f"{name}({kit_string(words.get(name, name.lower()))}, {bits}, {unsigned})"
+
     add("// The kind of a type (src/ir/type.h TypeKind; the ordinal is the byte in the")
     add("// image): a modifier or an operand type. `Opt` is the verifier's own, for")
-    add("// optional values, and is never stored.")
-    enum_lines("enum class TypeKind(val text: String) {",
-               [f'{name}({kit_string(words.get(name, name.lower()))})' for name in [*type_kinds, "Opt"]])
+    add("// optional values, and is never stored. `integerBits` is zero for what is not an integer.")
+    enum_lines("enum class TypeKind(val text: String, val integerBits: Int, val unsigned: Boolean) {",
+               [type_kind_entry(name) for name in [*type_kinds, "Opt"]], per_line=4)
+    lines[-1] += ";"
+    add("")
+    add("    // Has values of its own, which `text` spells as a type: an integer, `f64`, `bool` or `char`.")
+    add("    fun isPrimitive(): Boolean =")
+    add("        integerBits != 0 || this == TypeKind.F64 || this == TypeKind.Bool || this == TypeKind.Char")
+    add("}")
+    add("")
+    add("private val primitiveTypeKinds: HashMap<String, TypeKind> = buildPrimitiveTypeKinds()")
+    add("")
+    add("private fun buildPrimitiveTypeKinds(): HashMap<String, TypeKind> {")
+    add("    val out = HashMap<String, TypeKind>()")
+    add("    for (kind in TypeKind.entries) if (kind.isPrimitive()) out[kind.text] = kind")
+    add("    return out")
     add("}")
     add("")
     add("// The kind of a primitive spelling (`i32`, `char`, ...); null for any other name.")
-    add("fun primitiveTypeKind(text: String): TypeKind? = when (text) {")
-    for name in type_kinds:
-        if re.fullmatch(r"[IUF][0-9]+|Bool|Char", name):
-            add(f"    {kit_string(name.lower())} -> TypeKind.{name}")
-    add("    else -> null")
-    add("}")
+    add("fun primitiveTypeKind(text: String): TypeKind? = primitiveTypeKinds[text]")
     add("")
     add("// Operand shapes (src/ir/op.h), the layout `write_instr` switches on.")
     enum_lines("enum class Shape {", shapes)

@@ -84,20 +84,7 @@ fun verifyIsErrorRef(t: IrType): Boolean {
     return inner is IrNamed && inner.args.isEmpty() && (inner.base == "Error" || inner.base == "[std]Error")
 }
 
-fun verifyIsStructFieldType(t: IrType): Boolean = when (irTypeKindOf(t)) {
-    TypeKind.I8,
-        TypeKind.U8,
-        TypeKind.I16,
-        TypeKind.U16,
-        TypeKind.I32,
-        TypeKind.U32,
-        TypeKind.I64,
-        TypeKind.U64,
-        TypeKind.F64,
-        TypeKind.Bool,
-        TypeKind.Char -> true
-    else -> false
-}
+fun verifyIsStructFieldType(t: IrType): Boolean = irTypeKindOf(t).isPrimitive()
 
 fun verifyTypeParamsEqual(a: IrTypeParam, b: IrTypeParam): Boolean {
     val ab = a.bound

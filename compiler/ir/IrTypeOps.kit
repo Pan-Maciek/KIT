@@ -49,10 +49,7 @@ fun irAccessKind(k: TypeKind): TypeKind = when (k) {
     else -> k
 }
 
-fun isIrNarrowKind(k: TypeKind): Boolean = when (k) {
-    TypeKind.I8, TypeKind.U8, TypeKind.I16, TypeKind.U16 -> true
-    else -> false
-}
+fun isIrNarrowKind(k: TypeKind): Boolean = k.integerBits in 1..16
 
 // Byrefs and pointers can occupy registers, but cannot be passed as type arguments or stored as values.
 fun isIrValueType(t: IrType): Boolean = !t.isVoid() && t !is IrByrefType && t !is IrPtrType
