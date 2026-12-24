@@ -57,6 +57,7 @@ internal fun emitOp(instr: Instr, layout: Layout): Boolean {
             xor(eax, 1)
             define(instr.dst, rax)
         }
+        Op.BitOp -> emitBitOp(instr)
         Op.Jmp -> if (instr.b != body.block + 1) jmp(body.label(instr.b))
         Op.Br -> emitBranch(instr)
         Op.Ret -> {
@@ -115,4 +116,28 @@ private fun emitBranch(instr: Instr) {
         jcc(cond, body.label(instr.b))
         if (instr.c != body.block + 1) jmp(body.label(instr.c))
     }
+}
+
+/// `popcount`, `leadingZeros` and `trailingZeros` of an Int (kinds 0 to 2) or a Long (3 to 5), in that order.
+context(asm: Assembler, body: BodyState)
+private fun emitBitOp(instr: Instr) {
+    val wide = instr.offset >= 3
+    val kind = instr.offset % 3
+    val bits = if (wide) 64 else 32
+    if (wide) fetch(rax, instr.a) else fetch(eax, instr.a)
+    if (kind == 0) {
+        if (wide) popcnt(rax, rax) else popcnt(eax, eax)
+    } else {
+        // A scan of zero sets ZF and leaves no result. The highest bit's index is the width less one, less the
+        // number of zeros above it, which `xor` turns round; what zero gives it is chosen to come out as the width.
+        mov(ecx, if (kind == 1) bits * 2 - 1 else bits)
+        if (kind == 1) {
+            if (wide) bsr(rax, rax) else bsr(eax, eax)
+        } else {
+            if (wide) bsf(rax, rax) else bsf(eax, eax)
+        }
+        cmovcc(Cond.e, rax, rcx)
+        if (kind == 1) xor(eax, bits - 1)
+    }
+    define(instr.dst, rax)
 }

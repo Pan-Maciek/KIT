@@ -69,7 +69,7 @@ fun registerFields(instr: Instr): Int {
     return when (instr.family) {
         Family.None -> when (instr.op) {
             Op.Mov, Op.Not, Op.NonNull, Op.ArrayLen, Op.StringLen, Op.FieldArrayLen, Op.IsType,
-                Op.ArrayFreeze, Op.NewInline, Op.Ret, Op.RetErr, Op.Br, Op.Switch, Op.Throw, Op.ClosureCap -> a
+                Op.ArrayFreeze, Op.NewInline, Op.Ret, Op.RetErr, Op.Br, Op.Switch, Op.Throw, Op.ClosureCap, Op.BitOp -> a
             Op.EqF64Same -> a or b
             else -> if (isConversion(instr.op)) a else 0
         }

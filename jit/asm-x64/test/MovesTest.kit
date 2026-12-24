@@ -185,3 +185,22 @@ fun leaAndExtensions() {
         expect(a, "4d 63 4c 24 08")
     }
 }
+
+@Test
+fun bitCounting() {
+    Arena(1L shl 16).scope {
+        using val a = newAssembler()
+        popcnt(rax, rcx)
+        expect(a, "f3 48 0f b8 c1")
+        popcnt(r9d, r8d)
+        expect(a, "f3 45 0f b8 c8")
+        bsf(r10, rcx)
+        expect(a, "4c 0f bc d1")
+        bsf(eax, r11d)
+        expect(a, "41 0f bc c3")
+        bsr(rax, rax)
+        expect(a, "48 0f bd c0")
+        bsr(r15d, ecx)
+        expect(a, "44 0f bd f9")
+    }
+}

@@ -88,7 +88,7 @@ private fun isPureArithmetic(instr: Instr): Boolean = when (instr.family) {
     Family.Rem -> instr.type != TypeKind.F64 && safeDivisor(instr)
     Family.Convert -> isInlineConversion(instr.op)
     Family.None -> when (instr.op) {
-        Op.Not -> true
+        Op.Not, Op.BitOp -> true
         Op.I32ToI64, Op.I64ToI32, Op.I32ToF64, Op.I64ToF64, Op.I32ToI8, Op.I32ToU8, Op.I32ToI16,
             Op.I32ToU16, Op.I32ToChar, Op.I32ToU32, Op.U32ToI32, Op.I64ToU64, Op.U64ToI64, Op.U32ToI64,
             Op.U32ToU64, Op.U64ToU32, Op.U32ToF64, Op.U64ToF64 -> true

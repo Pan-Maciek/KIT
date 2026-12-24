@@ -277,6 +277,31 @@ uint32_t third_operand(const Vm& vm, const FnBody& b, const Instr& in) {
   return elem.is_struct() ? vm.types().struct_size(elem) : storage_size(elem);
 }
 
+// The C functions that the Kit JIT computes with the processor's own instructions: what it gets in place of a call
+// to one is a `BitOp` of its argument (jit/core Ops.kit), whose `offset` is the index here.
+constexpr std::string_view kBitOps[] = {"kit_i32_popcount", "kit_i32_leading_zeros", "kit_i32_trailing_zeros",
+                                        "kit_i64_popcount", "kit_i64_leading_zeros", "kit_i64_trailing_zeros"};
+constexpr uint8_t kDescBitOp = static_cast<uint8_t>(kNumOps);  // after the runtime's opcodes
+
+// The index in kBitOps of what `in` calls, or -1. A declaration with another signature stays a call.
+int bit_op(JitImpl& j, const FnBody& b, const Instr& in) {
+  if (in.op != Op::Call) return -1;
+  const auto call_index = static_cast<std::size_t>(in.imm);
+  const FnBody* callee = b.call_target[call_index];
+  if (!callee) {
+    auto resolved = j.resolve_call(b, call_index);
+    if (!resolved) return -1;
+    callee = *resolved;
+  }
+  const Function& f = *callee->fn;
+  if (f.binding_kind != BindingKind::C || f.num_params != 1 || b.fn->calls[call_index].args.size() != 1) return -1;
+  const auto* found = std::find(std::begin(kBitOps), std::end(kBitOps), f.binding());
+  if (found == std::end(kBitOps)) return -1;
+  const int index = static_cast<int>(found - std::begin(kBitOps));
+  const Type arg = f.params()[0].type;
+  return arg.kind == (index < 3 ? TypeKind::I32 : TypeKind::I64) && f.ret.kind == TypeKind::I32 ? index : -1;
+}
+
 // What follows a call instruction: the selector and its two operands, then the registers passed.
 void describe_call(JitImpl& j, Writer& w, const FnBody& b, const Instr& in) {
   const auto call_index = static_cast<std::size_t>(in.imm);
@@ -422,6 +447,26 @@ bool JitImpl::describe_body(std::vector<uint8_t>& out, const FnBody& b) {
     for (std::size_t i = 0; i < n; ++i) {
       const Instr& in = b.block_start[bi][i];
       const OpInfo& info = op_info(in);
+      if (const int bits = bit_op(*this, b, in); bits >= 0) {
+        const Reg arg = fn.calls[static_cast<std::size_t>(in.imm)].args[0];
+        w.u8(kDescBitOp);
+        w.u8(static_cast<uint8_t>(Family::None));
+        w.u8(static_cast<uint8_t>(TypeKind::I32));
+        w.u8(0);  // flags
+        w.u32(in.dst);
+        w.u32(arg);
+        w.u32(kNoReg);  // b
+        w.u32(kNoReg);  // c
+        w.i64(0);
+        w.u32(static_cast<uint32_t>(bits));
+        w.u32(0);
+        w.u32(static_cast<uint32_t>(last_use[i]));
+        if (optimize) {
+          w.u32(1);
+          w.u32(arg);
+        }
+        continue;
+      }
       w.u8(static_cast<uint8_t>(in.op));
       w.u8(static_cast<uint8_t>(info.family));
       w.u8(static_cast<uint8_t>(info.type));

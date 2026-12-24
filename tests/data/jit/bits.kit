@@ -1,0 +1,28 @@
+// popcount, leadingZeros and trailingZeros, which the Kit JIT computes without a call (jit/core emitBitOp):
+// of zero, of the ends of both widths, and in a loop where they are inlined and reused (KIT_AOT_OPT).
+
+import kit.core.*
+
+fun show(value: Int) = println("$value: ${popcount(value)} ${leadingZeros(value)} ${trailingZeros(value)}")
+
+fun show(value: Long) = println("$value: ${popcount(value)} ${leadingZeros(value)} ${trailingZeros(value)}")
+
+fun main() {
+    for (value in arrayOf(0, 1, 2, 12, 1024, -1, 2147483647, -2147483647 - 1)) show(value)
+    for (value in arrayOf(0L, 1L, 12L, 1L shl 32, -1L, 9223372036854775807L, 1L shl 63)) show(value)
+
+    var total = 0
+    var word = 0x12345L
+    for (i in 0..<100000) {
+        total += popcount(i) + leadingZeros(i) + trailingZeros(i) + popcount(i)
+        total += popcount(word) + leadingZeros(word) + trailingZeros(word)
+        word = word * 6364136223846793005L + 1442695040888963407L
+    }
+    println(total)
+    var set = -6148914691236517206L
+    while (set != 0L) {
+        total += trailingZeros(set)
+        set = set and (set - 1L)
+    }
+    println(total)
+}

@@ -568,3 +568,31 @@ context(asm: Assembler)
 fun test(dst: Gp8, src: Gp8) {
     byteInstr(0x84, src, dst)
 }
+
+// Bit counting. `popcnt` is one the runtime's collector needs too; `bsf` and `bsr` are every x86-64's.
+context(asm: Assembler)
+fun popcnt(dst: Gp64, src: Gp64) {
+    asm.byte(0xF3)  // before the REX prefix
+    instr(true, 0x0FB8, dst.id, src.id)
+}
+context(asm: Assembler)
+fun popcnt(dst: Gp32, src: Gp32) {
+    asm.byte(0xF3)
+    instr(false, 0x0FB8, dst.id, src.id)
+}
+context(asm: Assembler)
+fun bsf(dst: Gp64, src: Gp64) {
+    instr(true, 0x0FBC, dst.id, src.id)
+}
+context(asm: Assembler)
+fun bsf(dst: Gp32, src: Gp32) {
+    instr(false, 0x0FBC, dst.id, src.id)
+}
+context(asm: Assembler)
+fun bsr(dst: Gp64, src: Gp64) {
+    instr(true, 0x0FBD, dst.id, src.id)
+}
+context(asm: Assembler)
+fun bsr(dst: Gp32, src: Gp32) {
+    instr(false, 0x0FBD, dst.id, src.id)
+}

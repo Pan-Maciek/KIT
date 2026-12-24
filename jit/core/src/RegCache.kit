@@ -259,7 +259,7 @@ internal fun define(register: Int, src: Gp64) {
 internal fun keepsCache(instr: Instr, wide: WideValues): Boolean = when (instr.family) {
     Family.None -> when (instr.op) {
         Op.ConstI32, Op.ConstBool, Op.ConstI64, Op.ConstF64, Op.ConstNull, Op.Not, Op.NonNull, Op.ArrayLen,
-            Op.FieldArrayLen, Op.StringLen, Op.Jmp, Op.Br, Op.Switch, Op.OptIsNone, Op.Ret, Op.RetErr -> true
+            Op.FieldArrayLen, Op.StringLen, Op.Jmp, Op.Br, Op.Switch, Op.OptIsNone, Op.Ret, Op.RetErr, Op.BitOp -> true
         Op.Default, Op.Mov -> !wide.has(instr.dst)
         Op.ClosureCap -> !wide.has(instr.dst)
         else -> false
