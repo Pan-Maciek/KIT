@@ -579,6 +579,8 @@ if(Python3_Interpreter_FOUND)
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/tooling/land_test.py ${CMAKE_CURRENT_BINARY_DIR})
   add_test(NAME bench_command
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/tooling/bench_test.py)
+  add_test(NAME perf_map
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/tooling/perf_map_test.py $<TARGET_FILE_DIR:kitrt>/kit)
   add_test(NAME jit_portable_boundary
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_jit_boundary.py)
 endif()

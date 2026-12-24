@@ -479,6 +479,7 @@ classes, since those are pool values. `KIT_SHARE=0` turns sharing off. Tests: `t
   | `KIT_JIT_KIT=0\|FILE` | `kit_compiler` | the runtime's | who makes tier 0 code ([above](#who-makes-tier-0-code)) |
   | `KIT_NO_ASMJIT=1` | | off | a check: the C++ code generator must not be reached |
   | `KIT_JIT_DUMP=<fn\|*>` | `dump` | off | print the asmjit listing of matching bodies to stderr; the C++ JIT compiles those |
+  | `KIT_PERF_MAP=1` | `perf_map` | off | name compiled code in `/tmp/perf-<pid>.map`, for `perf` ([profiling](jit-optimizations.md)) |
   | `KIT_LOG=startup` | | off | log how long each step before the program runs took |
   | `KIT_LOG=jit` (or `kit run --log jit`) | `log` | off | log compiles, tier-ups, inlines, deopts, OSR entries and a stats summary; does not change which code runs |
   | `KIT_TIER_CALLS` / `KIT_TIER_LOOPS` | `tier_calls` / `tier_loops` | 1000 / 10000 | thresholds for T0 to T1 (0: at the first) |

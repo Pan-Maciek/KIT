@@ -236,7 +236,7 @@ void JitImpl::load_saved() {
   for (uint64_t& w : table) w = loaded(w);
   if (!code.empty()) {
     const std::size_t pages = (code.size() + kSavedPage - 1) / kSavedPage * kSavedPage;
-    if (jit_os::make_executable(code.data(), pages)) {
+    if (!options.perf_map && jit_os::make_executable(code.data(), pages)) {
       saved_code = code.data();
     } else {
       // The table goes along.
@@ -284,6 +284,7 @@ void JitImpl::install_saved(const FnBody& b) {
   }
   ++stats.precompiled;
   if (saved_block_runs[saved.block]) ++stats.shared;
+  else note_code(entry, block.size, b);
   saved_block_runs[saved.block] = true;
 }
 

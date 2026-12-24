@@ -290,6 +290,16 @@ uint32_t JitImpl::exact_receiver_class(const FnBody& b, std::size_t call_index) 
 }
 
 // "name" or "name<T, U>": the function and the element types of this instance.
+void JitImpl::note_code(const void* code, std::size_t size, const FnBody& b) const {
+  if (!options.perf_map) return;
+  const std::string path = std::format("/tmp/perf-{}.map", jit_os::process_id());
+  std::FILE* out = std::fopen(path.c_str(), "a");
+  if (!out) return;
+  const std::string line = std::format("{:x} {:x} {}\n", reinterpret_cast<uintptr_t>(code), size, body_name(b));
+  std::fwrite(line.data(), 1, line.size(), out);
+  std::fclose(out);
+}
+
 std::string JitImpl::body_name(const FnBody& b) const {
   std::string what = b.fn->name;
   if (!b.inst.empty()) {
@@ -344,6 +354,7 @@ void* JitImpl::build(const FnBody& b, int tier, const std::vector<DeoptPoint>* p
   }
   if (!same && !(fnptr = backend->install(code))) jit_fatal(std::format("cannot compile '{}'", fn.name));
   if (share && !same) shared_code.emplace(std::move(key), fnptr);
+  if (!same) note_code(fnptr, code.size(), b);
   if (!fn.handlers.empty()) {
     std::vector<uint32_t> offsets;
     for (const ExceptionHandler& h : fn.handlers) offsets.push_back(image.block_offsets[h.handler_block]);

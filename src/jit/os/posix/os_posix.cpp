@@ -22,6 +22,8 @@ std::size_t page_size() {
   return size;
 }
 
+unsigned long process_id() { return static_cast<unsigned long>(::getpid()); }
+
 void release_table(void* ptr, std::size_t bytes) { ::munmap(ptr, bytes); }
 
 }  // namespace kit::jit_os

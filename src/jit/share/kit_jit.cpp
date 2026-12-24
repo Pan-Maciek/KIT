@@ -163,6 +163,7 @@ bool JitImpl::compile_with_kit(const FnBody& b) {
   const bool same = entry != nullptr;
   if (!same && !(entry = backend->install(block.code))) jit_fatal(std::format("cannot compile '{}'", b.fn->name));
   if (share && !same) shared_code.emplace(std::move(key), entry);
+  if (!same) note_code(entry, code_size, b);
   if (block.handlers.size() != b.fn->handlers.size())
     jit_fatal(std::format("the Kit JIT's code of '{}' lacks its handlers", b.fn->name));
   if (!block.handlers.empty()) add_handler_code(entry, code_size, block.handlers);

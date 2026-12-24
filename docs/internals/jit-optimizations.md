@@ -64,6 +64,11 @@ loads, hoisted instructions and elided checks. `KIT_JIT_DUMP=<fn|*>` prints the 
 (`make release`): tier 0 alone, `KIT_AOT_OPT=1`, and with the C++ JIT's tiers. It fails if the modes do not
 print the same. `tools/bench.py licm ssa` runs those two.
 
+To profile, run the program with `KIT_PERF_MAP=1`, which lets `perf` name compiled code:
+`KIT_PERF_MAP=1 perf record -o /tmp/perf.data PROGRAM` and `perf report -i /tmp/perf.data`. It needs
+`kernel.perf_event_paranoid` of 1 or less. Kit frames do not chain through `rbp`, so `perf record -g` gives no
+call stacks in Kit code.
+
 To run one by hand, `build/kit build --image-only FILE -o OUT.kimg` and `build/release/kitrt --image OUT.kimg -- N`.
 Checksums of `tests/benchmarks/`, and what to look for:
 

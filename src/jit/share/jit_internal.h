@@ -137,6 +137,8 @@ struct JitImpl {
   // and makes it the code of its id.
   void compile(const FnBody& b, int tier = 0);
   std::string body_name(const FnBody& b) const;
+  // Records that `size` bytes at `code` are the code of `b` (JitOptions::perf_map).
+  void note_code(const void* code, std::size_t size, const FnBody& b) const;
   // Compiles tier `tier` of `b` without installing it. For tier 2, `plan` makes
   // baseline entries for its deopt points (recorded in `b.deopt_entries`); for
   // tier 3 it is what the code bets on.

@@ -72,6 +72,9 @@ struct JitOptions {
   // The Kit JIT keeps hot values in registers across blocks in precompiled code (jit/core Allocate.kit).
   // Off: such code never tiers up, and has not yet been shown to beat the code that does.
   bool aot_opt = false;
+  // Append where each block of code lies, and whose it is, to /tmp/perf-<pid>.map, which `perf` reads to name
+  // samples. Precompiled code is then copied out of the executable, as perf only looks there for anonymous memory.
+  bool perf_map = false;
   // A trait call that only one method can answer, by the class declarations, is a direct call in tier 0 code.
   bool exact_calls = true;
   // At exit, check every type made against what exact_calls assumed.

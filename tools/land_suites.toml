@@ -24,7 +24,7 @@ std = "kit_std_.*|native_buffer"
 tooling = "tooling"
 daemon = "compiler_daemon_.*"
 cli = "unified_cli_.*|cli_.*|kitrt_image_mode"
-exe = "build_exe_.*|build_image_only|c_interop_.*"
+exe = "build_exe_.*|build_image_only|c_interop_.*|perf_map"
 jit_kit = "asm_x64_tests|jit_core_tests|jit_kit_.*"
 scripts = "op_table_generated|jit_portable_boundary|check_docs_files|land_command|bench_command"
 
