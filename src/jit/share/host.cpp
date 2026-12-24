@@ -414,7 +414,7 @@ bool JitImpl::describe_body(std::vector<uint8_t>& out, const FnBody& b) {
   if (fn.is_extern() || fn.blocks.empty()) return false;
   const bool share = shares(b);
   const BodyAnalysis analysis = analyze_body(*this, b, share, false);
-  const bool framed = !analysis.leaf_no_frame;
+  const bool framed = !analysis.kit_no_frame;
   Writer w;
   const uint32_t id = b.id;
   w.u32(static_cast<uint32_t>(id));

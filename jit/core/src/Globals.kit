@@ -81,15 +81,19 @@ private fun checkGlobal(instr: Instr, layout: Layout, load: Boolean) {
 context(asm: Assembler, body: BodyState)
 internal fun emitGlobalMiss(layout: Layout, miss: Label, done: Label, global: Int, load: Boolean) {
     val ask = asm.label()
+    val initialized = asm.label()
+    val pending = asm.label()
     asm.bind(miss)
+    val borrowed = enterFrame(layout)
     recordSite(layout)
     asm.bind(ask)
     mov(rdi, r12)
     mov(esi, global)
     mov(edx, if (load) 1 else 0)
-    askInitializer(layout.heap.globalHelper, layout, done)
+    askInitializer(layout.heap.globalHelper, initialized, pending)
     callInitializer()
     jmp(ask)
+    leaveFrame(layout, borrowed, initialized, pending, done)
 }
 
 /// As [emitGlobalMiss] for an immortal class, whose initializer takes the instance, or the entries of a
@@ -98,12 +102,15 @@ context(asm: Assembler, body: BodyState)
 internal fun emitImmortalMiss(
     layout: Layout, miss: Label, done: Label, type: Int, many: Boolean
 ) {
+    val initialized = asm.label()
+    val pending = asm.label()
     asm.bind(miss)
+    val borrowed = enterFrame(layout)
     recordSite(layout)
     mov(rdi, r12)
     mov(esi, type)
     xor(edx, edx)
-    askInitializer(layout.heap.immortalHelper, layout, done)
+    askInitializer(layout.heap.immortalHelper, initialized, pending)
     val kind = if (many) ValueKind.ImmortalEntries else ValueKind.ImmortalInstance
     runtimeValue(rcx, kind, type, 0)
     mov(ptr(rbx, body.frameSlots * 8), rcx)
@@ -112,17 +119,45 @@ internal fun emitImmortalMiss(
     mov(esi, type)
     mov(edx, 1)
     callHelper(layout.heap.immortalHelper)
+    jmp(initialized)
+    leaveFrame(layout, borrowed, initialized, pending, done)
+}
+
+/// A body without a frame makes one where it has to initialize something, as the collector and stack traces must
+/// see it then. True if it did. The prologue has checked that the frame fits.
+context(asm: Assembler, body: BodyState)
+private fun enterFrame(layout: Layout): Boolean {
+    if (body.framed) return false
+    push(r15)
+    lea(r15, ptr(r15, layout.frameSize))
+    linkFrame(layout)
+    body.framed = true
+    return true
+}
+
+/// The end of the out of line code of an initialization: goes back to `done`, taking down a frame made for it, and
+/// raises what the runtime left.
+context(asm: Assembler, body: BodyState)
+private fun leaveFrame(layout: Layout, borrowed: Boolean, initialized: Label, pending: Label, done: Label) {
+    asm.bind(initialized)
+    if (borrowed) {
+        mov(ptr(r13, layout.taskFrameTop), r15)
+        pop(r15)
+    }
     jmp(done)
+    asm.bind(pending)
+    raiseFault(layout, layout.raisePending, body.site)
+    if (borrowed) body.framed = false
 }
 
 /// Calls the helper, which answers with the body id of an initializer to call, left in rax; -1 to go on
 /// at `done`; or -2 after leaving a message to raise.
 context(asm: Assembler, body: BodyState)
-private fun askInitializer(helper: Int, layout: Layout, done: Label) {
+private fun askInitializer(helper: Int, done: Label, pending: Label) {
     callHelper(helper)
     cmp(rax, -1)
     jcc(Cond.e, done)
-    jcc(Cond.l, fault(layout.raisePending))
+    jcc(Cond.l, pending)
 }
 
 context(asm: Assembler, body: BodyState)

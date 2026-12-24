@@ -64,12 +64,13 @@ BodyAnalysis analyze_body(const JitImpl& j, const FnBody& b, bool has_slots, boo
   const std::size_t nregs = fn.regs.size();
   const std::size_t nwords = (nregs + 63) / 64;
 
+  bool init_check = false;
   for (std::size_t bi = 0; bi < nblocks; ++bi) {
     const Instr* code = b.block_start[bi];
     const std::size_t ninstrs = fn.blocks[bi].instrs.size();
     for (std::size_t i = 0; i < ninstrs; ++i) {
       if (is_array_new(code[i].op) || code[i].op == Op::Throw) result.has_safepoint = true;
-      if (needs_init_check(j, b, code[i])) result.has_safepoint = true;
+      if (needs_init_check(j, b, code[i])) init_check = true;
       if (op_family(code[i].op) == Family::Print) result.has_helper = true;
       const Family fam = op_family(code[i].op);
       const TypeKind ty = op_info(code[i]).type;
@@ -97,6 +98,10 @@ BodyAnalysis analyze_body(const JitImpl& j, const FnBody& b, bool has_slots, boo
       }
     }
   }
+  // Shared code would have to move its body and pool from the machine stack into that frame.
+  result.kit_no_frame = !result.has_safepoint && !(init_check && has_slots) && !result.has_helper && !b.has_loops &&
+                        !(has_slots && has_plan) && fn.handlers.empty();
+  if (init_check) result.has_safepoint = true;
   // A fault in a covered block resumes in this activation after allocating the exception object,
   // so its ref slots must be what a collection can read, as at any safepoint.
   if (!fn.handlers.empty()) result.has_safepoint = true;

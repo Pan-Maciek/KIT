@@ -43,6 +43,9 @@ struct BodyAnalysis {
   bool has_safepoint = false;
   bool has_helper = false;
   bool leaf_no_frame = false;
+  // The Kit JIT needs no frame either: all that may collect is the initialization of a global or an immortal, for
+  // which its code makes a frame where it happens, and wide registers are only the body's own memory.
+  bool kit_no_frame = false;
   std::vector<uint8_t> is_header;   // per block: target of a back edge
   std::vector<Reg> zero_regs;       // registers the prologue zeroes
   std::vector<uint32_t> pred_count;  // per block

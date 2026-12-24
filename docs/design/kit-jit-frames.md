@@ -65,8 +65,12 @@ What the runtime relies on, and the Kit JIT must therefore keep:
   can fail or collect.
 - **Registers.** `rbx`, `r12`–`r15` keep their C++ meanings. A result is in `rax`, an error in `rdx`.
 
-The host keeps deciding whether a body is a frameless leaf (`analyze_body`) and says so in the
-description. Frameless code stays as it is.
+The host keeps deciding whether a body has a frame (`analyze_body`) and says so in the description.
+A body without one has no loop, handler or helper call, and nothing in it may collect. The Kit JIT's
+frameless bodies may also take struct, optional and byref registers, whose storage is then only the
+body's own, and may initialize a global or an immortal: the out of line code of the initialization
+makes the frame the prologue did not, and takes it down again. Shared code that initializes keeps its
+frame. A frameless body counts no calls, so it never tiers up; the C++ tiers inline it into hot callers.
 
 ## Calls
 
@@ -141,7 +145,8 @@ It is a cache with write-back, as in the C++ templates:
 - Constant operands are immediates. Division and remainder by a constant multiply by a reciprocal or shift
   ([DivideConstant.kit](../../jit/core/src/DivideConstant.kit)), except by 0, 1, -1 and the smallest value.
 - The prologue zeroes the registers the host names (those read before they are written, and references when
-  the body has a safepoint) and the storage of wide values.
+  the body has a safepoint) and the storage of wide values, but for that of wide parameters, which is
+  copied over next.
 - Jumps are padded so that none crosses or ends on a 32-byte boundary, and code is aligned to 32 bytes
   (`Assembler.padsJumps`, the JCC erratum).
 
@@ -246,12 +251,12 @@ reference map covers the references inside. The templates are in [Wide.kit](../.
 
 - **Description.** For each wide register the host sends its first slot, slots, size, the offset of the presence byte
   and payload if it is optional, its kind and the offsets of its references. Kit code never sees a type.
-- **Prologue.** It zeroes all storage, since the collector reads byref bases and references in structs, then copies
+- **Prologue.** It zeroes the storage, since the collector reads byref bases and references in structs, and copies
   the wide parameters: an argument is the address of the caller's storage.
 - **Results** are the address of the callee's storage, which the caller copies at once.
 - **Stores** of a struct into an object or through a byref mark a card for each reference in it.
 - **Byrefs** are an object (or null) and an offset, so the collector can move the object.
-- **Frames.** A body with a wide register always has one.
+- **Frames.** A wide register alone asks for none ([above](#calls)).
 
 ## External functions
 

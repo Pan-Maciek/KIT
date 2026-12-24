@@ -7,7 +7,7 @@ import kit.core.*
 /// emitted and the faults it may raise, whose code goes after the body.
 scoped class BodyState(
     val blocks: ScopedArray<Int>,  // label id of each block
-    val framed: Boolean,
+    var framed: Boolean,
     val frameSlots: Int,  // the callee window starts past these
     var block: Int,
     /// The number the frame records for the instruction being emitted: 1 + its index in the body

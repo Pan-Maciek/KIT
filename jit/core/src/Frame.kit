@@ -63,17 +63,18 @@ internal fun prologue(layout: Layout, zeroed: Array<Int>, registers: Int, params
             linkFrame(layout)
         }
     }
-    zeroSlots(zeroed, registers, body.frameSlots)
+    zeroSlots(zeroed, registers, params)
     copyWideParameters(params)
 }
 
 /// Above this many slots in a row, one instruction zeroes them.
 private val kMaxZeroStores = 16
 
-/// Zeroes the slots of `registers` and those from `from` to before `to`.
-context(asm: Assembler)
-private fun zeroSlots(registers: Array<Int>, from: Int, to: Int) {
-    if (registers.size == 0 && from >= to) return
+/// Zeroes the slots of `registers` and the storage of the wide values past the first `first` slots, but not that
+/// of the wide parameters, which is copied over next.
+context(asm: Assembler, body: BodyState)
+private fun zeroSlots(registers: Array<Int>, first: Int, params: Int) {
+    if (registers.size == 0 && first >= body.frameSlots) return
     xor(eax, eax)
     var at = 0
     while (at < registers.size) {
@@ -82,7 +83,14 @@ private fun zeroSlots(registers: Array<Int>, from: Int, to: Int) {
         zeroRun(registers[at], end - at)
         at = end
     }
-    zeroRun(from, to - from)
+    // The storage of the parameters is in the order of the parameters.
+    var from = first
+    for (r in 0..<params) {
+        if (!isWide(r)) continue
+        zeroRun(from, body.wide.firstSlot(r) - from)
+        from = body.wide.firstSlot(r) + body.wide.slots(r)
+    }
+    zeroRun(from, body.frameSlots - from)
 }
 
 /// Zeroes `count` slots from the one of `first`, with rax zero.
@@ -116,7 +124,7 @@ private fun linkSharedFrame(layout: Layout, owner: Gp64, pool: Gp64) {
 
 /// Makes the frame at r15 the top one.
 context(asm: Assembler, body: BodyState)
-private fun linkFrame(layout: Layout) {
+internal fun linkFrame(layout: Layout) {
     lea(rax, ptr(r15, layout.frameSize))
     mov(ptr(r13, layout.taskFrameTop), rax)
     movFromTable(rax, ValueKind.Body, 0, 0)

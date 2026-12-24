@@ -1,0 +1,57 @@
+// Methods that take structs or read a lazily initialized value, and call nothing: the Kit JIT gives them no frame
+// except where an initializer runs.
+
+struct Pair(val name: String, val count: Int) {
+    fun total(extra: Int): Int = count + extra
+    fun label(): String = name
+    fun swapped(other: Pair): Pair = Pair(other.name, count)
+}
+
+enum Color {
+    Red,
+    Green,
+    Blue
+}
+
+struct Tagged(val tag: Int, val pair: Pair) {
+    fun color(): Color = Color.entries[tag]
+}
+
+// Initializers that allocate enough to collect while the frame that was made for them is the top one.
+private fun churn(): String {
+    var last = ""
+    for (i in 0..<20000) last = "v$i"
+    return last
+}
+
+val greeting: String = churn()
+val failing: Int = run { val a = Array<Int>(1); a[greeting.length] }
+
+fun greet(pair: Pair, held: String): String {
+    val kept = pair.name
+    val text = greeting
+    return if (text == kept) held else kept
+}
+
+fun at(pairs: Array<Pair>, i: Int): Int {
+    val kept = pairs
+    return kept[i].total(1)
+}
+
+fun broken(pair: Pair): Int = pair.count + failing
+
+fun main() {
+    var sum = 0
+    val held = "held"
+    for (i in 0..<3000) {
+        val pair = Pair("p$i", i)
+        val tagged = Tagged(i % 3, pair)
+        sum += tagged.color().ordinal + pair.total(2) + greet(pair, held).length + tagged.pair.swapped(pair).count
+    }
+    println(sum)
+    println(greet(Pair(greeting, 0), held))
+    println(Tagged(2, Pair("x", 1)).color())
+    val pairs = Array<Pair>(2) { Pair("e$it", it) }
+    println(at(pairs, 1))
+    println(broken(pairs[0]))
+}
