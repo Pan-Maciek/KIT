@@ -1,0 +1,104 @@
+package jit.core
+
+import kit.collection.*
+import kit.core.*
+import kit.memory.Arena
+import kit.test.*
+
+// Look at the optimized nodes themselves: a correct result alone would also pass if
+// every check were left in place. Registers 0 and 1 are distinct array parameters.
+private fun op(code: Op, dst: Int, a: Int, b: Int, c: Int): Node {
+    val family = when (code) {
+        Op.ArrayLoad -> Family.ArrayLoad
+        Op.ArrayStore -> Family.ArrayStore
+        Op.ArrayNew -> Family.ArrayNew
+        Op.And -> Family.And
+        Op.Add -> Family.Add
+        Op.Sub -> Family.Sub
+        Op.Eq -> Family.Eq
+        Op.Lt -> Family.Lt
+        else -> Family.None
+    }
+    val immediate = code == Op.Add || code == Op.Sub || code == Op.And
+    val instr = Instr(
+        code, family, TypeKind.I32, if (immediate) 1 else 0, dst, a, if (immediate) kNoReg else b,
+        c, b.toLong(), 0, 0, -1, a, b, dst
+    )
+    val node = Node(instr, null, null, null, Array<Int>(0), 1)
+    val reads = ArrayList<Int>()
+    readRegisters(node, reads)
+    node.reads = Array<Int>(reads.size()) { reads[it] }
+    return node
+}
+
+private fun branch(test: Int, yes: Int, no: Int): Node = op(Op.Br, kNoReg, test, yes, no)
+
+private fun block(nodes: Array<Node>): Block {
+    val list = ArrayList<Node>()
+    for (node in nodes) list.add(node)
+    return Block(list, false, -1)
+}
+
+private fun optimize(blocks: Array<Block>) {
+    val body = ArrayList<Block>()
+    for (b in blocks) body.add(b)
+    val wide = WideValues(ScopedArray<Int>(0), ScopedArray<Int>(0))
+    val ssa = buildSsa(addPreheaders(body), 10, wide, Array<Boolean>(10) { it < 2 })!!
+    optimizeSsa(ssa, wide, Array<Boolean>(10), 2)
+}
+
+@Test
+fun indicesRequireAGuardAtTheAccessAndIncrement() {
+    Arena(65536L).scope {
+        for (step in arrayOf(1, 2)) {
+            val store = op(Op.ArrayStore, kNoReg, 0, 2, 2)
+            val other = op(Op.ArrayLoad, 6, 1, 2, kNoReg)
+            val after = op(Op.ArrayLoad, 7, 0, 2, kNoReg)
+            optimize(arrayOf(
+                block(arrayOf(op(Op.ConstI32, 2, kNoReg, 0, kNoReg), op(Op.ArrayLen, 3, 0, kNoReg, kNoReg), jumpTo(1))),
+                block(arrayOf(op(Op.Lt, 4, 2, 3, kNoReg), branch(4, 2, 3))),
+                block(arrayOf(store, other, op(Op.Add, 2, 2, step, kNoReg), jumpTo(1))),
+                block(arrayOf(after, op(Op.Ret, kNoReg, 7, kNoReg, kNoReg)))
+            ))
+            assertThat(store.instr.inBounds).isEqualTo(step == 1)
+            assertThat(other.instr.inBounds).isEqualTo(false)
+            assertThat(after.instr.inBounds).isEqualTo(false)
+        }
+    }
+}
+
+@Test
+fun countedLoopNeedsAPositiveStartForPrevious() {
+    Arena(65536L).scope {
+        for (start in arrayOf(-1, 0, 1)) {
+            val current = op(Op.ArrayLoad, 6, 0, 2, kNoReg)
+            val previous = op(Op.ArrayLoad, 7, 0, 5, kNoReg)
+            optimize(arrayOf(
+                block(arrayOf(op(Op.ConstI32, 2, kNoReg, start, kNoReg), op(Op.ArrayLen, 3, 0, kNoReg, kNoReg),
+                    op(Op.Lt, 4, 2, 3, kNoReg), branch(4, 1, 4))),
+                block(arrayOf(op(Op.Sub, 3, 3, 1, kNoReg), jumpTo(2))),
+                block(arrayOf(current, op(Op.Sub, 5, 2, 1, kNoReg), previous,
+                    op(Op.Eq, 4, 2, 3, kNoReg), branch(4, 4, 3))),
+                block(arrayOf(op(Op.Add, 2, 2, 1, kNoReg), jumpTo(2))),
+                block(arrayOf(op(Op.Ret, kNoReg, 2, kNoReg, kNoReg)))
+            ))
+            assertThat(current.instr.inBounds).isEqualTo(start >= 0)
+            assertThat(previous.instr.inBounds).isEqualTo(start > 0)
+        }
+    }
+}
+
+@Test
+fun maskMustFitTheAllocatedLength() {
+    Arena(65536L).scope {
+        for (mask in arrayOf(-1, 255, 256)) {
+            val load = op(Op.ArrayLoad, 6, 1, 4, kNoReg)
+            optimize(arrayOf(block(arrayOf(
+                op(Op.ConstI32, 2, kNoReg, 256, kNoReg), op(Op.ArrayNew, 1, 2, kNoReg, kNoReg),
+                op(Op.ArrayLen, 3, 0, kNoReg, kNoReg), op(Op.And, 4, 3, mask, kNoReg),
+                load, op(Op.Ret, kNoReg, 6, kNoReg, kNoReg)
+            ))))
+            assertThat(load.instr.inBounds).isEqualTo(mask == 255)
+        }
+    }
+}

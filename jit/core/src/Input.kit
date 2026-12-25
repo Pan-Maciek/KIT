@@ -33,6 +33,9 @@ struct Instr(
     fun withNonNull(): Instr =
         Instr(op, family, type, flags or 2, dst, a, b, c, imm, offset, lengthOffset, lastUse, faultA, faultB, typeRegister)
 
+    fun withInBounds(): Instr =
+        Instr(op, family, type, flags or 4, dst, a, b, c, imm, offset, lengthOffset, lastUse, faultA, faultB, typeRegister)
+
     val immB: Boolean get() = flags and 1 != 0
 
     /// For `is.type` and `cast`, whose `imm` names the type.

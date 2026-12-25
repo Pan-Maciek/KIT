@@ -22,6 +22,19 @@ internal fun emitFieldLoad(instr: Instr, layout: Layout): Boolean {
 context(asm: Assembler, body: BodyState)
 internal fun emitArrayLoad(instr: Instr, layout: Layout): Boolean {
     if (instr.type == TypeKind.Param) return loadStructElement(instr, layout)
+    // With no fault edge, use the cached base in the address and load an Int straight
+    // into its pin. Fetch the index first to clear its high half before taking the base.
+    if (instr.inBounds && instr.nonNull && !instr.immB) {
+        fetch(ecx, instr.b)
+        val from = ptr(cached(instr.a, rax), rcx, sizeOf(instr.type), instr.offset)
+        val pin = body.cache.pin(instr.dst)
+        if (pin >= 0 && instr.type == TypeKind.I32) {
+            mov(Gp32(cacheRegister(pin).id), from)
+            defined(instr.dst)
+            return true
+        }
+        return loadInto(instr, layout, from)
+    }
     checkElement(instr, layout)
     return loadInto(instr, layout, ptr(rax, rcx, sizeOf(instr.type), instr.offset))
 }

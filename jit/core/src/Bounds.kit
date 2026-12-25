@@ -1,0 +1,113 @@
+package jit.core
+
+import kit.collection.*
+import kit.core.*
+
+// Mark proven accesses in place. Nothing moves: the first failing check must still report
+// its original index, after all preceding effects. Inline field arrays have a different length.
+internal fun elideBounds(ssa: Ssa, idom: Array<Int>, definers: Array<Node?>) {
+    val proof = Bounds(ssa, idom, definers)
+    for (b in 0..<ssa.blocks.size()) {
+        for (node in ssa.blocks[b].nodes) {
+            val instr = node.instr
+            if (instr.op != Op.ArrayLoad && instr.op != Op.ArrayStore) continue
+            if (proof.inBounds(instr, b)) node.instr = instr.withInBounds()
+        }
+    }
+}
+
+private class Bounds(val ssa: Ssa, val idom: Array<Int>, val definers: Array<Node?>) {
+    private fun def(value: Int): Node? =
+        if (ssa.isValue(value)) definers[value - ssa.registers] else null
+
+    // Only a nonnegative result proves a lower bound.
+    private fun constant(value: Int): Int {
+        val node = def(value) ?: return -1
+        return if (node.instr.op == Op.ConstI32) node.instr.imm.toInt() else -1
+    }
+
+    private fun right(instr: Instr): Int =
+        if (instr.immB) instr.imm.toInt() else constant(instr.b)
+
+    fun inBounds(access: Instr, block: Int): Boolean {
+        val array = access.a
+        if (!ssa.isValue(array)) return false
+        // A nonnegative mask bounds even a negative input. Require the exact allocation.
+        val made = def(array)
+        if (made != null && made.instr.op == Op.ArrayNew) {
+            val length = constant(made.instr.a)
+            val index = if (access.immB) null else def(access.b)
+            val max =
+                if (access.immB) access.imm.toInt()
+                else if (index != null && index.instr.op == Op.And && index.instr.type == TypeKind.I32)
+                    right(index.instr)
+                else constant(access.b)
+            if (max >= 0 && max < length) return true
+        }
+        if (access.immB || !ssa.isValue(access.b)) return false
+        val index = def(access.b)
+        if (index == null) return counter(access.b, array, block, 0)
+        val sub = index.instr
+        return sub.op == Op.Sub && sub.type == TypeKind.I32 && right(sub) == 1 &&
+            counter(sub.a, array, block, 1)
+    }
+
+    // Only the two-input phi (constant start, i + 1). The increment must be guarded
+    // on every trip round the loop, both to bound i and to exclude signed wraparound.
+    private fun counter(i: Int, array: Int, block: Int, minimum: Int): Boolean {
+        if (!ssa.isValue(i)) return false
+        val header = ssa.definition(i)
+        val preds = ssa.preds[header]
+        if (preds.size() != 2) return false
+        val back = if (dominates(idom, header, preds[0])) 0 else 1
+        val latch = preds[back]
+        val entry = preds[1 - back]
+        if (!dominates(idom, header, latch) || dominates(idom, header, entry)) return false
+        for (phi in ssa.phis[header]) {
+            if (phi.dst != i) continue
+            val start = phi.args[1 - back]
+            if (constant(start) < minimum) return false
+            val add = def(phi.args[back]) ?: return false
+            val step = add.instr
+            if (step.op != Op.Add || step.type != TypeKind.I32 || step.a != i || right(step) != 1) return false
+
+            // while (i < a.size) and for (i in a.indices). A test guarding the
+            // increment alone says nothing about an access after loop exit.
+            if (guard(latch, i, array, false)) return guard(block, i, array, false)
+            // for (i in start..<a.size): start < length on entry, i != length - 1
+            // on the back edge. The very same array must reach both comparisons.
+            return guard(entry, start, array, false) && guard(latch, i, array, true)
+        }
+        return false
+    }
+
+    // Look up the dominator chain for a comparison whose chosen edge dominates 'at'.
+    // A join, a branch with identical targets or a synthetic inliner guard proves nothing.
+    private fun guard(at: Int, left: Int, array: Int, last: Boolean): Boolean {
+        var child = at
+        while (child != 0) {
+            val parent = idom[child]
+            val nodes = ssa.blocks[parent].nodes
+            val branch = nodes[nodes.size() - 1].instr
+            if (ssa.preds[child].size() == 1 && branch.op == Op.Br && branch.b != branch.c) {
+                val test = def(branch.a)
+                if (test != null && matches(test.instr, branch.b == child, left, array, last)) return true
+            }
+            child = parent
+        }
+        return false
+    }
+
+    private fun matches(test: Instr, taken: Boolean, left: Int, array: Int, last: Boolean): Boolean {
+        if (test.type != TypeKind.I32 || test.a != left || test.immB) return false
+        var limit = test.b
+        if (last) {
+            if (test.op != (if (taken) Op.Ne else Op.Eq)) return false
+            val sub = def(limit) ?: return false
+            if (sub.instr.op != Op.Sub || sub.instr.type != TypeKind.I32 || right(sub.instr) != 1) return false
+            limit = sub.instr.a
+        } else if (test.op != (if (taken) Op.Lt else Op.Ge)) return false
+        val length = def(limit) ?: return false
+        return length.instr.op == Op.ArrayLen && length.instr.a == array
+    }
+}

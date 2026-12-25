@@ -14,12 +14,18 @@ fun optimizeSsa(ssa: Ssa, wide: WideValues, nonNullRegisters: Array<Boolean>, pa
     reuse(ssa, wide, facts)
     facts.applyReplacements()
     removeTrivialPhis(ssa, facts)
-    hoist(ssa, wide, facts)
-    removeDead(ssa)
+    val definers = Array<Node?>(ssa.values()) { null }
+    for (block in ssa.blocks) for (node in block.nodes) {
+        if (ssa.isValue(node.instr.dst)) definers[node.instr.dst - ssa.registers] = node
+    }
+    hoist(ssa, wide, facts, definers)
+    elideBounds(ssa, facts.idom, definers)
+    removeDead(ssa, definers)
 }
 
 /// What is known of the values.
 private class Facts(val ssa: Ssa, private val nonNullRegisters: Array<Boolean>, params: Int) {
+    val idom = dominators(ssa.preds)
     /// The value that stands in for each one, or -1.
     val replacements = Array<Int>(ssa.values()) { -1 }
     /// Whether the value is not null wherever it is.
@@ -151,7 +157,7 @@ private fun key(instr: Instr): Expression = Expression(
 /// read through is not tested for null again.
 private fun reuse(ssa: Ssa, wide: WideValues, facts: Facts) {
     val count = ssa.blocks.size()
-    val idom = dominators(ssa.preds)
+    val idom = facts.idom
     val children = ArrayList<ArrayList<Int>>()
     for (b in 0..<count) children.add(ArrayList<Int>())
     for (b in 1..<count) children[idom[b]].add(b)
@@ -236,14 +242,8 @@ private fun reuseInBlock(ssa: Ssa, wide: WideValues, facts: Facts, block: Int, c
 /// Moves to each loop's preheader what comes out the same on every iteration: arithmetic that cannot
 /// fail, and the lengths and fields of objects that are not null, the latter only if nothing in the loop
 /// writes memory. A load from an object that only its type says is not null keeps its test.
-private fun hoist(ssa: Ssa, wide: WideValues, facts: Facts) {
-    val idom = dominators(ssa.preds)
-    val definers = Array<Node?>(ssa.values()) { null }
-    for (block in 0..<ssa.blocks.size()) {
-        for (node in ssa.blocks[block].nodes) {
-            if (ssa.isValue(node.instr.dst)) definers[node.instr.dst - ssa.registers] = node
-        }
-    }
+private fun hoist(ssa: Ssa, wide: WideValues, facts: Facts, definers: Array<Node?>) {
+    val idom = facts.idom
     for (loop in loopsOf(ssa.preds)) {
         var preheader = -1
         var entries = 0
@@ -335,8 +335,7 @@ private fun isRemovable(instr: Instr): Boolean =
         (isLength(instr) && instr.nonNull)
 
 /// Drops the computations and phis whose values nothing with an effect reads, however indirectly.
-private fun removeDead(ssa: Ssa) {
-    val definers = Array<Node?>(ssa.values()) { null }
+private fun removeDead(ssa: Ssa, definers: Array<Node?>) {
     val phiOf = Array<Phi?>(ssa.values()) { null }
     val used = Array<Boolean>(ssa.values())
     val work = ArrayList<Int>()
@@ -351,7 +350,6 @@ private fun removeDead(ssa: Ssa) {
         for (phi in ssa.phis[block]) phiOf[phi.dst - ssa.registers] = phi
         for (node in ssa.blocks[block].nodes) {
             val dst = node.instr.dst
-            if (ssa.isValue(dst)) definers[dst - ssa.registers] = node
             if (!ssa.isValue(dst) || !isRemovable(node.instr)) {
                 readRegisters(node, operands)
                 for (operand in operands) use(operand)

@@ -100,6 +100,14 @@ fun expressions(x: Long, y: Long): Long {
     return (x + 7L) * a + b - c
 }
 
+// Counted and zero-based loops, including array stores and adjacent loads.
+fun differences(a: Array<Int>): Int {
+    for (i in a.indices) a[i] = i * i
+    var total = 0
+    for (i in 1..<a.size) total += a[i] - a[i - 1]
+    return total
+}
+
 fun beyond(a: Array<Int>): Int {
     var at = 0
     var before = 0
@@ -123,5 +131,6 @@ fun main() {
     println(returned(0))
     println(returned(100))
     println(expressions(11L, 3L))
+    for (n in arrayOf(0, 1, 2, 257)) println(differences(Array<Int>(n)))
     println(beyond(Array<Int>(9) { i -> i }))
 }

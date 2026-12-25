@@ -179,6 +179,9 @@ register with no load and no store.
 
 ### SSA form
 
+The callee index is built on the first candidate call in an optimized loop. Ordinary tier 0
+decodes each body once.
+
 Before pinning, a body with no handler and no `.try` call is rewritten
 ([Ssa.kit](../../jit/core/src/Ssa.kit), [Optimize.kit](../../jit/core/src/Optimize.kit),
 [Lower.kit](../../jit/core/src/Lower.kit)). The IR itself stays non-SSA; this form exists only in the JIT.
@@ -191,6 +194,11 @@ Before pinning, a body with no handler and no `.try` call is rewritten
   preheader, if it cannot fail there; unused values go. A field or length also moves ahead of its loop when only
   its register's type says the object is not null, as after a call: that is the Kit compiler's promise, which the
   verifier does not check, so the moved load keeps its test.
+- **Bounds** ([Bounds.kit](../../jit/core/src/Bounds.kit)). A unit-step counter with a constant
+  nonnegative start needs a dominating length guard on both the access and the increment, or
+  the counted loop's entry and last-index tests. The previous index needs a positive start.
+  A constant or masked index can also fit a known allocation. An unproved access keeps its
+  original fault site. With both checks proved an integer load can target its pin directly.
 - **Back to registers.** A value takes the register it was made from where nothing else live needs it, else a new
   one in a slot past the frame's own. Phis left in different registers become moves on their edges.
 - **What the host is told.** The code comes with how many slots it adds and which of them hold references; the
