@@ -26,7 +26,7 @@ made from a view of the body (`src/jit/inliner.cpp`, `src/jit/ssa.cpp`).
 | Fused branches | a compare, `is.type` or `not` feeds the branch directly; SSA moves a compare past independent pure instructions to expose this. Integer guards use the flags | `jit_scheduled_compare_and_pinned_overwrite` |
 | Constant div / rem | by an immediate: shifts for powers of two, magic-number multiply otherwise (no `idiv`); not for 0, 1, -1, the minimum | `jit_const_arith` |
 | Constant mul and lea | by 2^k: `shl`; by 3, 5, 9: `lea`; three-operand `add` / `sub` without a `mov` | `jit_const_arith` |
-| Loop registers | hot integers and read-only reference inputs of a safepoint-free loop stay in `r8`..`r10` across reference loads and cold exits. `KIT_PIN=0` turns it off | `jit_pinned_loops`, `jit_pinned_reference_load` |
+| Loop registers | hot integers and read-only reference inputs of a safepoint-free loop stay in `r8`..`r10` across reference loads, stores, comparisons and cold exits. `KIT_PIN=0` turns it off | `jit_pinned_loops`, `jit_pinned_reference_load`, `jit_pinned_reference_stores` |
 | Compare with zero | `cmp r, 0` is emitted as `test r, r` | `jit_*` |
 | Loop header alignment | pinned-loop headers are 16-byte aligned (an identical loop body otherwise swung by 20% with its start address) | benchmarks |
 

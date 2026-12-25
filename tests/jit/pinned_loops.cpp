@@ -1,3 +1,4 @@
+#include "compiler/support.h"
 #include "jit/support.h"
 
 // Tier 2/3 code keeps the hottest integer registers of a loop in machine registers (docs/internals/jit.md,
@@ -304,5 +305,41 @@ TEST(jit_pinned_reference_load) {
       if (init) CHECK_EQ(got[i].as_i32(), 4950);
       else CHECK(!got[i].ok);
     }
+  }
+}
+
+TEST(jit_pinned_reference_stores) {
+  Module m = compile_ok(R"kit(import kit.core.*;
+    class Item(val n: Int)
+    class Box(var item: Item?)
+    fun fill(a: Array<Item?>, box: Box, x: Item): Int {
+      var i = 0
+      var count = 0
+      while (i < a.size) {
+        a[i] = x
+        box.item = x
+        if (a[i] !== null && box.item === x) count++
+        i++
+      }
+      return count
+    }
+    fun main(): Int {
+      val a = arrayOf<Item?>(null, null, null)
+      val box = Box(null)
+      val count = fill(a, box, Item(7))
+      val other = Item(1)
+      return count * 100 + a[2]!!.n * 10 + box.item!!.n + other.n
+    }
+  )kit");
+  JitOptions o;
+  o.tier_calls = o.t1_calls = o.tier_loops = o.t1_loops = 0;
+  o.inlining = o.ssa = false;
+  for (bool pin : {false, true}) {
+    o.pin_loops = pin;
+    JitStats stats;
+    const Cfg cfg{.heap = HeapOptions{.initial_size = 4096, .stress = true, .verify = true}, .repeat = 3};
+    auto got = run_all(m, "main", {}, o, cfg, &stats);
+    for (const Outcome& each : got) CHECK_EQ(each.as_i32(), 378);
+    CHECK_EQ(stats.pinned_loops > 0, pin);
   }
 }

@@ -18,6 +18,7 @@ bool BodyCompiler::int_kind(TypeKind k) {
 bool BodyCompiler::region_op_ok(const Instr& in) const {
   const OpInfo& info = op_info(in);
   switch (in.op) {
+    case Op::ConstNull:
     case Op::NonNull:
     case Op::ArrayLen:
     case Op::FieldArrayLen:
@@ -45,10 +46,9 @@ bool BodyCompiler::region_op_ok(const Instr& in) const {
     case Family::FieldLoad:
     case Family::FieldStore: {
       const TypeKind k = storage_kind(in);
-      // The load barrier is inline and cannot collect. Null and bounds faults leave the
-      // loop, as do cold calls such as an inlined list getter's out-of-range path.
-      if (k == TypeKind::Ref) return info.family == Family::FieldLoad || info.family == Family::ArrayLoad;
-      return int_kind(k) || k == TypeKind::Bool;
+      // Both reference barriers are inline. Card marking uses rdx, never a pin.
+      // Null and bounds faults leave the loop.
+      return int_kind(k) || k == TypeKind::Bool || k == TypeKind::Ref;
     }
     default: break;
   }
@@ -59,6 +59,7 @@ bool BodyCompiler::region_op_ok(const Instr& in) const {
       return int_kind(k) || k == TypeKind::Bool || k == TypeKind::Ref;
     }
     case Shape::Binary:
+      if (info.type == TypeKind::Ref) return info.family == Family::Eq || info.family == Family::Ne;
       if (!is_arithmetic(info.family) && !is_compare(info.family)) return false;  // division too: it only needs rax, rcx, rdx
       return int_kind(info.type) || info.type == TypeKind::Bool;
     case Shape::Br:

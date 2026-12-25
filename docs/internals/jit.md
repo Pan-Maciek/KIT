@@ -239,7 +239,8 @@ The stored IR stays non-SSA. Tier 2 and 3 code can be made from an SSA form buil
 
 Tier 2/3 code keeps frequently used integers and read-only reference inputs of an innermost loop
 in registers across blocks. `find_regions` requires one entry and no safepoints. Reference loads,
-moves and null assertions can stay in the loop. A call on a path that exits the loop (such as a
+stores, identity comparisons, null constants, moves and null assertions can stay in the loop.
+The inline store barrier marks cards using a scratch register. A call on a path that exits the loop (such as a
 list bounds error) does not prevent pinning. Calls on a path back to the header do. With
 `KIT_LOG=jit`, a rejected candidate reports the blocking instruction or structural reason.
 Up to three inputs live at the header and used at least twice take `r8`, `r9`, `r10`.
