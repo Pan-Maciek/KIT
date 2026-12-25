@@ -92,6 +92,14 @@ fun returned(n: Int): Int {
     return s
 }
 
+// Value numbering must distinguish a register from an immediate and use the full immediate.
+fun expressions(x: Long, y: Long): Long {
+    val a = x + 7L
+    val b = x + 4294967303L
+    val c = x + y
+    return (x + 7L) * a + b - c
+}
+
 fun beyond(a: Array<Int>): Int {
     var at = 0
     var before = 0
@@ -114,5 +122,6 @@ fun main() {
     println(empty(null, 0))
     println(returned(0))
     println(returned(100))
+    println(expressions(11L, 3L))
     println(beyond(Array<Int>(9) { i -> i }))
 }

@@ -133,10 +133,18 @@ private fun makesObject(instr: Instr): Boolean = when (instr.op) {
 private fun writesMemory(instr: Instr, wide: WideValues): Boolean =
     instr.family == Family.FieldStore || instr.family == Family.ArrayStore || !keepsCache(instr, wide)
 
-private fun key(instr: Instr): String {
-    val second = if (instr.immB) "#${instr.imm}" else "${instr.b}"
-    return "${instr.op.raw} ${instr.type.raw} ${instr.a} $second ${instr.offset} ${instr.flags and 1}"
-}
+// Keep register numbers distinct from literal operands, including all 64 bits of a literal.
+// A checked reference load cannot reuse an unchecked one. The receiver and index checks,
+// on the other hand, have already succeeded on reaching a second identical access.
+private struct Expression(
+    val op: Op, val type: TypeKind, val immediate: Boolean, val checkLoad: Boolean,
+    val a: Int, val offset: Int, val second: Long
+)
+
+private fun key(instr: Instr): Expression = Expression(
+    instr.op, instr.type, instr.immB, instr.checkLoad, instr.a, instr.offset,
+    if (instr.immB) instr.imm else instr.b.toLong()
+)
 
 /// Walking the dominator tree: a computation or a length that a dominating block has is that one's
 /// value, and so is a load that the same block has, with nothing written in between. What has been
@@ -148,8 +156,8 @@ private fun reuse(ssa: Ssa, wide: WideValues, facts: Facts) {
     for (b in 0..<count) children.add(ArrayList<Int>())
     for (b in 1..<count) children[idom[b]].add(b)
 
-    val computed = HashMap<String, Int>()
-    val added = ArrayList<String>()
+    val computed = HashMap<Expression, Int>()
+    val added = ArrayList<Expression>()
     // Values known not to be null in the blocks under the one being walked, as a count per value.
     val known = Array<Boolean>(ssa.values())
     val learned = ArrayList<Int>()
@@ -181,10 +189,10 @@ private fun reuse(ssa: Ssa, wide: WideValues, facts: Facts) {
     }
 }
 
-private fun reuseInBlock(ssa: Ssa, wide: WideValues, facts: Facts, block: Int, computed: HashMap<String, Int>, added: ArrayList<String>,
+private fun reuseInBlock(ssa: Ssa, wide: WideValues, facts: Facts, block: Int, computed: HashMap<Expression, Int>, added: ArrayList<Expression>,
     known: Array<Boolean>, learned: ArrayList<Int>
 ) {
-    var loads = HashMap<String, Int>()
+    val loads = HashMap<Expression, Int>()
     val kept = ArrayList<Node>()
     for (node in ssa.blocks[block].nodes) {
         renameReads(node) { facts.resolve(it) }
@@ -192,16 +200,18 @@ private fun reuseInBlock(ssa: Ssa, wide: WideValues, facts: Facts, block: Int, c
         val dst = instr.dst
         if (ssa.isValue(dst) && (isPureArithmetic(instr) || isLength(instr))) {
             val name = key(instr)
-            if (computed.containsKey(name)) {
-                facts.replace(dst, computed[name]!!)
+            val prior = computed.getOrDefault(name, -1)
+            if (prior >= 0) {
+                facts.replace(dst, prior)
                 continue
             }
             computed[name] = dst
             added.add(name)
         } else if (ssa.isValue(dst) && isLoad(instr)) {
             val name = key(instr)
-            if (loads.containsKey(name)) {
-                facts.replace(dst, loads[name]!!)
+            val prior = loads.getOrDefault(name, -1)
+            if (prior >= 0) {
+                facts.replace(dst, prior)
                 continue
             }
             loads[name] = dst
@@ -217,7 +227,7 @@ private fun reuseInBlock(ssa: Ssa, wide: WideValues, facts: Facts, block: Int, c
             if (facts.dereferencedIn[object_] < 0) facts.dereferencedIn[object_] = block
         }
         if (makesObject(instr) && ssa.isValue(dst)) facts.nonNull[dst - ssa.registers] = true
-        if (writesMemory(node.instr, wide)) loads = HashMap<String, Int>()
+        if (!loads.isEmpty() && writesMemory(node.instr, wide)) loads.clear()
         kept.add(node)
     }
     ssa.blocks[block].nodes = kept
