@@ -1,4 +1,5 @@
 #include "jit/cpu/x64/body_compiler.h"
+#include "runtime/log.h"
 
 namespace kit::x64 {
 
@@ -17,6 +18,7 @@ bool BodyCompiler::int_kind(TypeKind k) {
 bool BodyCompiler::region_op_ok(const Instr& in) const {
   const OpInfo& info = op_info(in);
   switch (in.op) {
+    case Op::NonNull:
     case Op::ArrayLen:
     case Op::FieldArrayLen:
     case Op::StringLen:
@@ -43,6 +45,9 @@ bool BodyCompiler::region_op_ok(const Instr& in) const {
     case Family::FieldLoad:
     case Family::FieldStore: {
       const TypeKind k = storage_kind(in);
+      // The load barrier is inline and cannot collect. Null and bounds faults leave the
+      // loop, as do cold calls such as an inlined list getter's out-of-range path.
+      if (k == TypeKind::Ref) return info.family == Family::FieldLoad || info.family == Family::ArrayLoad;
       return int_kind(k) || k == TypeKind::Bool;
     }
     default: break;
@@ -51,7 +56,7 @@ bool BodyCompiler::region_op_ok(const Instr& in) const {
     case Shape::Const: return int_kind(info.result) || info.result == TypeKind::Bool;
     case Shape::Mov: {
       const TypeKind k = fn_.regs[in.dst].type.kind;
-      return int_kind(k) || k == TypeKind::Bool;
+      return int_kind(k) || k == TypeKind::Bool || k == TypeKind::Ref;
     }
     case Shape::Binary:
       if (!is_arithmetic(info.family) && !is_compare(info.family)) return false;  // division too: it only needs rax, rcx, rdx
@@ -109,7 +114,13 @@ void BodyCompiler::find_regions() {
           work.push_back(t);
         }
       }
-    if (!back_edge) continue;
+    auto reject = [&](std::string_view reason) {
+      if (j_.options.log) log::write("jit", "pin {} loop {} skipped: {}", j_.body_name(b_), h, reason);
+    };
+    if (!back_edge) {
+      reject("no dominated back edge");
+      continue;
+    }
     while (!work.empty()) {
       const BlockId x = work.back();
       work.pop_back();
@@ -120,20 +131,22 @@ void BodyCompiler::find_regions() {
         }
     }
     // One entry (the header), no loop inside, nothing that is not allowed, no overlap.
-    bool ok = h == 0 || !in[0];
+    std::string_view reason = h != 0 && in[0] ? "includes entry" : "";
     std::vector<uint32_t> weight(fn_.regs.size(), 0);
     std::vector<uint8_t> written(fn_.regs.size(), 0);
-    for (std::size_t x = 0; ok && x < nb; ++x) {
+    for (std::size_t x = 0; reason.empty() && x < nb; ++x) {
       if (!in[x]) continue;
       // The unwinder resumes at a handler block without loading the loop's registers.
-      if (region_of_[x] >= 0 || (x != h && is_header_[x]) || (!is_handler_.empty() && is_handler_[x])) ok = false;
+      if (region_of_[x] >= 0) reason = "overlapping regions";
+      else if (x != h && is_header_[x]) reason = "nested loop";
+      else if (!is_handler_.empty() && is_handler_[x]) reason = "exception handler";
       if (x != h)
         for (BlockId p : preds[x])
-          if (!in[p]) ok = false;
+          if (!in[p]) reason = "multiple entries";
       const Instr* code = b_.block_start[x];
-      for (std::size_t i = 0; ok && i < fn_.blocks[x].instrs.size(); ++i) {
+      for (std::size_t i = 0; reason.empty() && i < fn_.blocks[x].instrs.size(); ++i) {
         if (!region_op_ok(code[i])) {
-          ok = false;
+          reason = op_name(code[i]);
           break;
         }
         if (code[i].dst != kNoReg) {
@@ -143,7 +156,10 @@ void BodyCompiler::find_regions() {
         for_each_read(code[i], [&](Reg r) { ++weight[r]; });
       }
     }
-    if (!ok) continue;
+    if (!reason.empty()) {
+      reject(reason);
+      continue;
+    }
     Region rg;
     rg.header = static_cast<uint32_t>(h);
     // kCacheRegs has 6 registers; every op in region_op_ok needs at most 3 non-pinned cache regs.
@@ -164,7 +180,10 @@ void BodyCompiler::find_regions() {
       rg.written.push_back(written[best]);
       weight[best] = 0;
     }
-    if (rg.pins.empty()) continue;
+    if (rg.pins.empty()) {
+      reject("no eligible live inputs");
+      continue;
+    }
     for (std::size_t x = 0; x < nb; ++x)
       if (in[x]) region_of_[x] = static_cast<int32_t>(regions_.size());
     regions_.push_back(std::move(rg));

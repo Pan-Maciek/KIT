@@ -26,7 +26,7 @@ made from a view of the body (`src/jit/inliner.cpp`, `src/jit/ssa.cpp`).
 | Fused branches | a compare, `is.type` or `not` feeds the branch directly; SSA moves a compare past independent pure instructions to expose this. Integer guards use the flags | `jit_scheduled_compare_and_pinned_overwrite` |
 | Constant div / rem | by an immediate: shifts for powers of two, magic-number multiply otherwise (no `idiv`); not for 0, 1, -1, the minimum | `jit_const_arith` |
 | Constant mul and lea | by 2^k: `shl`; by 3, 5, 9: `lea`; three-operand `add` / `sub` without a `mov` | `jit_const_arith` |
-| Loop registers | the hottest integer registers of an innermost loop with no calls live in `r8`..`r10` for the whole loop; redundant stores before a straight-line overwrite are skipped. `KIT_PIN=0` turns it off | `jit_pinned_loops` |
+| Loop registers | hot integers and read-only reference inputs of a safepoint-free loop stay in `r8`..`r10` across reference loads and cold exits. `KIT_PIN=0` turns it off | `jit_pinned_loops`, `jit_pinned_reference_load` |
 | Compare with zero | `cmp r, 0` is emitted as `test r, r` | `jit_*` |
 | Loop header alignment | pinned-loop headers are 16-byte aligned (an identical loop body otherwise swung by 20% with its start address) | benchmarks |
 
@@ -106,7 +106,7 @@ mechanism comes from (6 = .NET 6, 8 = .NET 8, and so on; articles at
 | Cross-block common subexpressions and redundant loads | reuse dominating values across blocks | memory effects at joins; OSR live-in coverage | 6, 10, 11 |
 | Loop canonicalization | preheaders, single latch, loop nests, induction variables, exit and entry edges; built from `find_regions`' natural-loop discovery on SSA and dominators. The foundation for most loop work below | SSA and dominators (both done) | 6, 9, 10, 11 |
 | Extend loop-invariant code motion | loops with several back edges or no dedicated preheader; field reads across unrelated stores; invariant array lengths | loop canonicalization; edge splitting; alias analysis | 6, 8, 10 |
-| Loop registers for more loops | `f64` in `xmm`; references (reload after safepoints); loops with calls (callee-saved registers). Independent slices, in that order | emitter; GC maps | 6 |
+| Loop registers for more loops | `f64` in `xmm`; mutable references (reload after safepoints); loops with calls (callee-saved registers). Independent slices, in that order | emitter; GC maps | 6 |
 | Wide registers in SSA and inlining | let SSA, the inliner and loop pinning carry wide registers (value optionals first) as opaque, unrenamed storage. Today `has_wide()` (value optionals included) disables all three for the whole body | review | review |
 | Inline guarded calls | inline the bet target behind the receiver guard, with deopt inside the inlined code; closure calls (`closure.call`, including captures) the same way. A CFG diamond rather than deopt resume: an inlined call has nothing to resume at | inliner; deopt metadata for inlined frames; monomorphic first | 6, 8, 9, 11 |
 | Nested inlining and callee bets | bets on a callee's own branches and receivers, and per-site profiles inside inlined and shared code. Nesting itself is done | inliner; profile per inlined site | 8, 9, 10, 11 |

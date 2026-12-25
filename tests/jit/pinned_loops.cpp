@@ -249,3 +249,60 @@ TEST(jit_pinned_loops) {
   CHECK(tiered > 0);
   CHECK(pinned > 0);
 }
+
+// A list-like loop reads a nullable backing array. Its cold call reads the running sum
+// after leaving the loop. A null backing array must still fault at the assertion.
+TEST(jit_pinned_reference_load) {
+  Module m = kit::test::fixture([](Module& m) {
+    const Type array = Type::ref_array(Type::i32());
+    m.classes.push_back({.name = "List", .fields = {{"data", array.or_null()}}});
+    auto& cold = m.functions.emplace_back();
+    cold.name = "cold";
+    cold.ret = Type::i32();
+    cold.num_params = 1;
+    cold.regs = {{"sum", Type::i32()}};
+    cold.blocks = {{"entry", {{.op = Op::Ret, .a = 0}}}};
+
+    auto& fn = m.functions.emplace_back();
+    fn.name = "scan";
+    fn.ret = Type::i32();
+    fn.num_params = 2;
+    fn.regs = {{"n", Type::i32()}, {"init", Type::bool_()}, {"list", Type::ref_class("List")},
+               {"data", array.or_null()}, {"a", array}, {"i", Type::i32()}, {"sum", Type::i32()},
+               {"cond", Type::bool_()}, {"x", Type::i32()}};
+    const auto i32 = kit::test::mod(TypeKind::I32);
+    const auto ref = kit::test::mod(TypeKind::Ref);
+    fn.blocks = {
+        {"entry", {{.op = Op::New, .dst = 2}, {.op = Op::ConstI32, .dst = 5}, {.op = Op::ConstI32, .dst = 6},
+                   {.op = Op::Br, .a = 1, .b = 1, .c = 2}}},
+        {"init", {{.op = Op::ArrayNew, .mod = i32, .dst = 4, .a = 0},
+                  {.op = Op::FieldStore, .mod = ref, .a = 2, .c = 4, .imm = 1}, {.op = Op::Jmp, .b = 2}}},
+        {"head", {{.op = Op::Lt, .mod = i32, .dst = 7, .a = 5, .b = 0}, {.op = Op::Br, .a = 7, .b = 3, .c = 4}}},
+        {"body", {{.op = Op::FieldLoad, .mod = ref, .dst = 3, .a = 2, .imm = 1},
+                  {.op = Op::NonNull, .dst = 4, .a = 3},
+                  {.op = Op::ArrayStore, .mod = i32, .a = 4, .b = 5, .c = 5},
+                  {.op = Op::ArrayLoad, .mod = i32, .dst = 8, .a = 4, .b = 5},
+                  {.op = Op::Add, .mod = i32, .dst = 6, .a = 6, .b = 8},
+                  {.op = Op::Add, .mod = i32, .flags = kImmB, .dst = 5, .a = 5, .imm = 1},
+                  {.op = Op::Jmp, .b = 2}}},
+        {"exit", {{.op = Op::Call, .dst = 8}, {.op = Op::Ret, .a = 8}}}};
+    fn.members = {{.cls = "List", .field = ""}, {.cls = "List", .field = "data"}};
+    fn.calls = {{.callee = "cold", .args = {6}}};
+  });
+  JitOptions o;
+  o.tier_calls = o.t1_calls = 0;
+  o.tier_loops = o.t1_loops = 0;
+  o.inlining = false;
+  for (bool init : {true, false}) {
+    const std::vector<Value> args{Value::of_i32(100), Value::of_bool(init)};
+    JitStats stats;
+    auto got = run_all(m, "scan", args, o, {}, &stats);
+    CHECK(stats.pinned_loops > 0);
+    auto base = run_all(m, "scan", args, {}, {});
+    for (std::size_t i = 0; i < got.size(); ++i) {
+      CHECK_EQ(got[i].show(), base[i].show());
+      if (init) CHECK_EQ(got[i].as_i32(), 4950);
+      else CHECK(!got[i].ok);
+    }
+  }
+}

@@ -237,20 +237,20 @@ The stored IR stays non-SSA. Tier 2 and 3 code can be made from an SSA form buil
 
 ### Loop registers
 
-Tier 2/3 code keeps the hottest integer registers of an innermost loop in machine registers for the
-whole loop, not just inside a block. `find_regions` picks loops with one entry (the header), no inner
-loop, and only instructions from a short list (integer constants, moves, arithmetic, compares, array and
-field accesses of integer storage, branches and jumps; no calls, allocations or helpers, so no safepoint).
-Up to three registers that are live into the header and used at least twice take `r8`, `r9`, `r10`. They
-are cache entries marked `pinned`, which eviction and flushes leave alone.
+Tier 2/3 code keeps frequently used integers and read-only reference inputs of an innermost loop
+in registers across blocks. `find_regions` requires one entry and no safepoints. Reference loads,
+moves and null assertions can stay in the loop. A call on a path that exits the loop (such as a
+list bounds error) does not prevent pinning. Calls on a path back to the header do. With
+`KIT_LOG=jit`, a rejected candidate reports the blocking instruction or structural reason.
+Up to three inputs live at the header and used at least twice take `r8`, `r9`, `r10`.
 
-- **Write-through.** A pinned definition reaches its frame slot before any exit or possible fault. A
-  store is skipped when a later definition overwrites it in a straight-line sequence (see the catalog).
+- **Exits.** Written pins are flushed on exits and deoptimization. In bodies with handlers they
+  are stored after each definition so faults can leave from the middle of a block.
 - **Entry.** The header label loads the registers, then an `inner_` label that the loop's back edges
   jump to, so an iteration does not reload. OSR enters at the header label.
 - The header is 16-byte aligned, because the back edge lands there on every iteration.
 - Off with `JitOptions::pin_loops = false` (`KIT_PIN=0`). Not used in tier 2 code with entry points.
-- Not yet: references (a moving GC needs a reload after every safepoint), `f64`, loops with calls.
+- Still excluded are mutable reference pins, `f64` and loops with calls on the back-edge path.
 
 ### Constant arithmetic and heap operations
 
