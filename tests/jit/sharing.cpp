@@ -188,6 +188,40 @@ TEST(sharing_hot_loops) {
   CHECK_EQ(run(m, o).stats.reused_tier1, 0u);
 }
 
+// A nullable reference load has no uninitialized-value check. It cannot inherit
+// the checked load, even though its element takes up exactly the same space.
+TEST(sharing_tier_one_distinguishes_storage) {
+  Module m = compile_ok(R"kit(
+    class A(val n: Int)
+    class B(val n: Int)
+    fun <T> last(xs: Array<T>, n: Int): T {
+      var result = xs[0]
+      var i = 0
+      while (i < n) {
+        result = xs[i and 1]
+        i++
+      }
+      return result
+    }
+    fun main(): Int {
+      val a = last(Array<A>(2) { A(it + 1) }, 100)
+      val b = last(Array<B>(2) { B(it + 5) }, 100)
+      val x = last(Array<Int>(2) { it + 99 }, 100)
+      val missing = last(Array<A?>(2) { null }, 100)
+      if (missing !== null) return -1
+      return a.n + b.n + x
+    }
+  )kit");
+  JitOptions o;
+  o.tier_loops = 5;
+  o.t1_loops = 1000000;
+  const Run reused = run(m, o);
+  CHECK_EQ(reused.outcome.as_i32(), 108);
+  CHECK_EQ(reused.stats.reused_tier1, 1u);
+  o.check_facts = true;
+  CHECK_EQ(run(m, o).outcome.show(), reused.outcome.show());
+}
+
 // Hot code is shared too (tier 2 and tier 3): each activation has its own callees, receiver
 // classes and bets, and a failed bet resumes in the shared baseline with its own values.
 TEST(sharing_hot_code) {

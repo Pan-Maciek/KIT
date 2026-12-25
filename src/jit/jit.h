@@ -77,7 +77,7 @@ struct JitOptions {
   bool perf_map = false;
   // A trait call that only one method can answer, by the class declarations, is a direct call in tier 0 code.
   bool exact_calls = true;
-  // At exit, check every type made against what exact_calls assumed.
+  // Verify tier 1 cache hits by re-emitting them, and check exact_calls assumptions at exit.
   bool check_facts = false;
   // Every body this Vm runs has precompiled code, and reaching one that does not ends the program. The Kit JIT's
   // own Vm is so, as it has nothing to compile itself with.
