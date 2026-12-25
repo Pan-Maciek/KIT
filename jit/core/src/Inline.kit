@@ -20,11 +20,28 @@ class Callee(
     val nonNull: Array<Boolean>
 )
 
+/// Scan the description once, on the first candidate call in an optimized loop. Ordinary tier 0
+/// never needs this pass. The callee may precede the caller or follow it.
+class CalleeIndex(private val input: Input) {
+    private val start = input.position()
+    private var entries: HashMap<Int, Callee>? = null
+
+    fun find(id: Int): Callee? {
+        val known = entries
+        if (known != null) return known[id]
+        val back = input.position()
+        input.seek(start)
+        val all = readCallees(input)
+        input.seek(back)
+        entries = all
+        return all[id]
+    }
+}
+
 /// The bodies of the description at the cursor that may be inlined, by id. The cursor does not move.
 fun readCallees(input: Input): HashMap<Int, Callee> {
     val callees = HashMap<Int, Callee>()
     val start = input.position()
-    var total = 0
     while (input.hasMore) {
         val id = input.int()
         val registers = input.int()
@@ -53,7 +70,6 @@ fun readCallees(input: Input): HashMap<Int, Callee> {
         if (optimize && !fallible && handlers == 0 && size <= kMaxCalleeSize) {
             callees[id] = Callee(at, wideAt, registers, params, zeroed, references, nonNull)
         }
-        total++
     }
     input.seek(start)
     return callees
@@ -70,7 +86,7 @@ class Inlined(
 /// Inlines the calls in the loops of `blocks`, a laid out body, giving the callees' registers numbers
 /// from `firstRegister` on. The blocks are not laid out afterwards. The cursor does not move.
 fun inline(
-    blocks: ArrayList<Block>, input: Input, callees: HashMap<Int, Callee>, firstRegister: Int,
+    blocks: ArrayList<Block>, input: Input, callees: CalleeIndex, firstRegister: Int,
     wide: WideValues
 ): Inlined {
     val result = Inlined(firstRegister, ArrayList<Boolean>(), ArrayList<Int>(), ArrayList<Int>())
@@ -87,7 +103,7 @@ fun inline(
             val call = node.call ?: continue
             if (node.instr.op != Op.Call && node.instr.op != Op.CallIface) continue
             if (!(call.selector == Selector.Direct && call.extra == 0 || call.selector == Selector.Exact)) continue
-            val callee = callees[call.target] ?: continue
+            val callee = callees.find(call.target) ?: continue
             if (call.args.size != callee.params) continue
             val back = input.position()
             input.seek(callee.wideAt)

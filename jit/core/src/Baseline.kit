@@ -19,7 +19,7 @@ class Compilation(
 fun compile(description: ReadOnlyArray<UByte>): Compilation {
     val input = Input(description)
     val layout = input.layout()
-    val callees = readCallees(input)
+    val callees = CalleeIndex(input)
     // Room for the code and records of the largest bodies; only the pages a body uses are touched.
     val arena = Arena(1L shl 26)
     val bodies = ArrayList<CompiledBody>()
@@ -41,7 +41,7 @@ fun compile(description: ReadOnlyArray<UByte>): Compilation {
 /// Compiles the body at the cursor, reading all of it. Null if it has an unsupported instruction.
 context(asm: Assembler)
 private fun compileBody(
-    input: Input, callees: HashMap<Int, Callee>, layout: Layout, unsupported: ArrayList<Op>
+    input: Input, callees: CalleeIndex, layout: Layout, unsupported: ArrayList<Op>
 ): CompiledBody? {
     val id = input.int()
     val registers = input.int()

@@ -18,6 +18,9 @@ class Node(
 /// ([RegCache.enter]), else -1.
 class Block(var nodes: ArrayList<Node>, var isHeader: Boolean, var pred: Int)
 
+// Only optimized descriptions carry operand lists. An empty list has no elements to rename.
+private val noReads = Array<Int>(0)
+
 /// The blocks of the body at the cursor, reading all of them.
 fun readBlocks(input: Input, count: Int, optimize: Boolean): ArrayList<Block> {
     val blocks = ArrayList<Block>()
@@ -32,7 +35,7 @@ fun readBlocks(input: Input, count: Int, optimize: Boolean): ArrayList<Block> {
             val call = if (isCall(instr.op)) input.call(isTryCall(instr.op)) else null
             val table = if (instr.op == Op.Switch) input.switch() else null
             val closure = if (instr.op == Op.ClosureNew) input.closure() else null
-            val reads = if (optimize) input.reads() else Array<Int>(0)
+            val reads = if (optimize) input.reads() else noReads
             nodes.add(Node(instr, call, table, closure, reads, site))
             site++
         }
