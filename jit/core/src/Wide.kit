@@ -1,6 +1,7 @@
 package jit.core
 
 import jit.x64.*
+import kit.collection.*
 import kit.core.*
 
 // Values of more than one slot: structs, optional structs and primitives, and byrefs. Each lives in storage
@@ -12,7 +13,22 @@ import kit.core.*
 /// register, first slot, slots and size in bytes; if it is optional the offsets of the presence byte and of a
 /// primitive's payload, else -1; its kind (`Struct`, `Byref` or that of the payload); and the number of
 /// references in it, with their offsets.
-scoped class WideValues(val words: ScopedArray<Int>, val records: ScopedArray<Int>) {
+scoped class WideValues(var words: ScopedArray<Int>, var records: ScopedArray<Int>) {
+    /// Adds the records of `more`, laid out as [words], for a body that has `registers` now.
+    fun adopt(more: ArrayList<Int>, registers: Int) {
+        val grown = ScopedArray<Int>(words.size + more.size())
+        for (i in words.indices) grown[i] = words[i]
+        for (i in 0..<more.size()) grown[words.size + i] = more[i]
+        val index = ScopedArray<Int>(registers) { -1 }
+        var at = 0
+        while (at < grown.size) {
+            index[grown[at]] = at
+            at += 8 + grown[at + 7]
+        }
+        words = grown
+        records = index
+    }
+
     fun has(register: Int): Boolean = register < records.size && records[register] >= 0
 
     fun firstSlot(register: Int): Int = words[records[register] + 1]

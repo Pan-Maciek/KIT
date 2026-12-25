@@ -205,7 +205,7 @@ Before pinning, a body with no handler and no `.try` call is rewritten
 ### Inlining
 
 Calls in loops are inlined before SSA form ([Inline.kit](../../jit/core/src/Inline.kit)): direct calls and calls with
-one target, of bodies of at most 16 instructions with no loop, handler or wide register, and not fallible.
+one target, of bodies of at most 16 instructions with no loop or handler, and not fallible.
 
 - **The call is the way out.** A copy does only what can be undone by forgetting it: arithmetic, reads, branches, and
   writes once nothing after them can fail. Where the callee would fault, call, allocate or do anything else, the copy
@@ -215,7 +215,16 @@ one target, of bodies of at most 16 instructions with no loop, handler or wide r
 - **Cold paths come free.** `ArrayList.get` is inlined although it can panic, and `add` although it can grow.
 - **Guards.** A block of a copy that can fail ends in a branch to the call that is never taken as a branch
   (`br` without a register): the templates jump there. The edge keeps the arguments live through the block.
-- **Registers** of the callee are new ones past the frame's slots, with the reference bits it had.
+  An instruction that can fail is alone in its block, with a guard before it and one after it: the passes and
+  the allocator take an edge to leave from the end of a block, so nothing else may run between the failure and
+  that end. The call's block starts with no registers cached, and a template that runs with the pins off loads
+  them again before it leaves.
+- **Initialization.** A copy runs no initializer. Where `const.obj` or `const.entries` finds its class not yet
+  initialized, it leaves for the call, and the program goes on from there.
+- **Structs.** A callee's wide registers get storage of their own among the new slots, with the references in
+  it in the frame's map. One the callee builds through byrefs rather than writing whole is zeroed first.
+- **Registers** of the callee are new ones past the frame's slots, with the reference bits it had. Storage of
+  a copy is not cleared when dead, so it can keep an object alive until the frame returns.
 - **One level.** The copies' own calls are the way out, so nothing is inlined into a copy. A body gains at most 400
   instructions.
 

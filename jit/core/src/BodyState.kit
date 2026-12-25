@@ -43,7 +43,9 @@ scoped class BodyState(
     /// Counts the instructions as they are emitted, which [site] does not follow once they have moved.
     var seq: Int,
     /// The label to leave for where the current block, of an inlined callee, would fail; -1 if it raises.
-    var bail: Int
+    var bail: Int,
+    /// The instruction being emitted has the pins off: its index, at which [bail] loads them again. Else -1.
+    var reload: Int
 ) {
 
     /// The pool's word for what `kind`, `a` and `b` name, adding it if it is new.
@@ -74,7 +76,7 @@ scoped class BodyState(
     /// Records that the current instruction raises `kind` at `at`.
     fun raise(kind: Int, at: Label) {
         if (bail >= 0) {
-            defer(Deferred.Bail, at.id, bail, 0, 0)
+            defer(Deferred.Bail, at.id, bail, reload, 0)
             return
         }
         defer(Deferred.Fault, at.id, kind, 0, 0)
@@ -86,7 +88,7 @@ scoped class BodyState(
     /// length is raised the same way, with the length as `array`.
     fun outOfBounds(at: Label, kind: Int, array: Int, index: Int) {
         if (bail >= 0) {
-            defer(Deferred.Bail, at.id, bail, 0, 0)
+            defer(Deferred.Bail, at.id, bail, reload, 0)
             return
         }
         defer(Deferred.Bounds, at.id, kind, array, index)

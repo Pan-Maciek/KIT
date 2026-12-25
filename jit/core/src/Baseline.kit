@@ -81,6 +81,7 @@ private fun compileBody(
                 else it >= frameSlots && inlined.references[it - frameSlots]
             }
             nonNull = Array<Boolean>(values) { it < registers && facts.nonNullRegisters[it] }
+            wide.adopt(inlined.wide, values)
         }
         val ssa = buildSsa(blocks, values, wide, references)
         if (ssa != null) {
@@ -90,6 +91,7 @@ private fun compileBody(
             newReferences = lowered.newReferences
             // A callee's references keep their numbers; their slots are new to this frame too.
             for (r in frameSlots..<values) if (references[r]) newReferences.add(r)
+            for (r in inlined.storageReferences) newReferences.add(r)
             rewritten = true
             if (lowered.registers > frameSlots) {
                 registerCount = lowered.registers
@@ -120,7 +122,7 @@ private fun compileBody(
     using val body = BodyState(
         labels, framed, slots, 0, 0, ScopedArray<Int>(kRecord * 4), 0,
         shared, fallible, layout.frameBody, layout.framePool, ScopedArray<Int>(12), 0, shared && !framed,
-        wide, newRegCache(blockCount, registerCount, handlers.size != 0), -1, 0, Cond.ne, false, 0, -1
+        wide, newRegCache(blockCount, registerCount, handlers.size != 0), -1, 0, Cond.ne, false, 0, -1, -1
     )
     if (assignment != null) assignment.pinTo(body.cache)
 
@@ -128,7 +130,7 @@ private fun compileBody(
     val hot = asm.label()
     val resume = asm.label()
     // A collection may read a reference slot before the body writes it.
-    prologue(layout, withSlots(zeroed, newReferences), registers, params, overflow)
+    prologue(layout, withSlots(zeroed, newReferences), registers, frameSlots, params, overflow)
     if (framed && counting) countCall(layout, hot, resume)
     if (assignment != null) loadPins(assignment.entry, 0)
     var position = 0
@@ -142,6 +144,8 @@ private fun compileBody(
         body.cache.enter(block, blocks[block].pred)
         val last = nodes[nodes.size() - 1].instr
         body.bail = if (last.op == Op.Br && last.a == kNoReg) body.label(last.b).id else -1
+        // The call an inlined copy leaves for is reached from the middle of blocks, with other registers cached.
+        if (body.bail >= 0) blocks[last.b].pred = -1
         if (blocks[block].isHeader && counting) countLoop(layout)
         val count = nodes.size()
         for (at in 0..<count) {
@@ -172,6 +176,7 @@ private fun compileBody(
             }
             if (dead != null) clearSlots(dead, position)
             val spills = assignment != null && !keeps
+            body.reload = if (spills) position else -1
             if (assignment != null && spills) {
                 storePins(assignment.before, position)
                 body.cache.pinsOn = false
@@ -220,7 +225,7 @@ private fun compileBody(
     asm.bind(overflow)
     raiseOverflow(layout)
     if (framed && counting) callHot(layout, hot, resume)
-    emitDeferred(layout)
+    emitDeferred(assignment, layout)
     val pool = ArrayList<PoolSlot>()
     for (at in 0..<body.poolSize step 3) {
         pool.add(PoolSlot(body.pool[at].toByte() as ValueKind, body.pool[at + 1], body.pool[at + 2]))
@@ -260,7 +265,7 @@ internal fun isCall(op: Op): Boolean =
 
 /// The out of line code the body's instructions asked for. Some of it asks for more.
 context(asm: Assembler, body: BodyState)
-private fun emitDeferred(layout: Layout) {
+private fun emitDeferred(assignment: Assignment?, layout: Layout) {
     var at = 0
     while (at < body.deferredSize) {
         val what = body.deferred[at].toByte() as Deferred
@@ -283,6 +288,8 @@ private fun emitDeferred(layout: Layout) {
             }
             Deferred.Bail -> {
                 asm.bind(Label(a))
+                // A template that works on slots has the pins' registers to itself: give them back.
+                if (assignment != null && c >= 0) loadPins(assignment.live, c)
                 jmp(Label(b))
             }
             Deferred.HotLoop -> emitHotLoop(layout, body.block, Label(a), Label(b))

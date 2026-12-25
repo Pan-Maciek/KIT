@@ -19,10 +19,11 @@ private fun pinRegister(pin: Int): Int = kCacheSize - 1 - pin
 
 /// The registers pinned in a body: `homes` pairs each with its pin. `before` and `after` have, for every
 /// instruction by its index in the body, the register each pin holds that is live there, or -1; `entry`
-/// the same for the body's entry.
+/// the same for the body's entry. `before` and `after` keep only what needs a store or a load around a
+/// call, `live` all of them.
 class Assignment(
     val homes: ArrayList<Int>, val pinOf: ArrayList<Int>, val before: Array<Int>, val after: Array<Int>,
-    val entry: Array<Int>
+    val live: Array<Int>, val entry: Array<Int>
 ) {
     fun pinTo(cache: RegCache) {
         for (i in 0..<homes.size()) cache.pinTo(homes[i], pinRegister(pinOf[i]))
@@ -222,6 +223,7 @@ fun assign(blocks: ArrayList<Block>, registers: Int, params: Int, wide: WideValu
     if (homes.size() == 0) return null
 
     val before = Array<Int>(total * kPins) { -1 }
+    val alive = Array<Int>(total * kPins) { -1 }
     val after = Array<Int>(total * kPins) { -1 }
     val entry = Array<Int>(kPins) { -1 }
     for (block in 0..<blockCount) {
@@ -230,13 +232,16 @@ fun assign(blocks: ArrayList<Block>, registers: Int, params: Int, wide: WideValu
             val at = flow.starts[block + 1] - 1 - i
             if (flow.calls[at]) holders(after, at, live, pin, homes)
             step(flow, at, live)
-            if (flow.calls[at]) holders(before, at, live, pin, homes)
+            if (flow.calls[at]) {
+                holders(before, at, live, pin, homes)
+                holders(alive, at, live, pin, homes)
+            }
         }
         if (block == 0) holders(entry, 0, live, pin, homes)
     }
     dropCurrent(flow, before, pin, registers, words)
     dropUnread(flow, before, after, words)
-    return Assignment(homes, pinOf, before, after, entry)
+    return Assignment(homes, pinOf, before, after, alive, entry)
 }
 
 /// Per register, the pin it gets or -1. `used` has `span` words for each candidate, of `points` points.

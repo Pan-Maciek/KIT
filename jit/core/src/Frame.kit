@@ -29,9 +29,11 @@ internal fun loadBody(dst: Gp64) {
 
 /// Checks that the frame and slots fit, pushes the frame if the body has one, and zeroes the registers
 /// `zeroed` names, which may be read before they are written or are references the GC reads, and the storage
-/// of the wide values past the `registers`. Then it copies the wide parameters.
+/// of the wide values, from the `registers` to before `storageEnd`. Then it copies the wide parameters.
 context(asm: Assembler, body: BodyState)
-internal fun prologue(layout: Layout, zeroed: Array<Int>, registers: Int, params: Int, overflow: Label) {
+internal fun prologue(
+    layout: Layout, zeroed: Array<Int>, registers: Int, storageEnd: Int, params: Int, overflow: Label
+) {
     if (body.framed) {
         push(r15)  // also aligns rsp for calls
         if (body.shared) {
@@ -63,18 +65,18 @@ internal fun prologue(layout: Layout, zeroed: Array<Int>, registers: Int, params
             linkFrame(layout)
         }
     }
-    zeroSlots(zeroed, registers, params)
+    zeroSlots(zeroed, registers, storageEnd, params)
     copyWideParameters(params)
 }
 
 /// Above this many slots in a row, one instruction zeroes them.
 private val kMaxZeroStores = 16
 
-/// Zeroes the slots of `registers` and the storage of the wide values past the first `first` slots, but not that
+/// Zeroes the slots of `registers` and the storage of the wide values, from `first` to before `end`, but not that
 /// of the wide parameters, which is copied over next.
 context(asm: Assembler, body: BodyState)
-private fun zeroSlots(registers: Array<Int>, first: Int, params: Int) {
-    if (registers.size == 0 && first >= body.frameSlots) return
+private fun zeroSlots(registers: Array<Int>, first: Int, end: Int, params: Int) {
+    if (registers.size == 0 && first >= end) return
     xor(eax, eax)
     var at = 0
     while (at < registers.size) {
@@ -90,7 +92,7 @@ private fun zeroSlots(registers: Array<Int>, first: Int, params: Int) {
         zeroRun(from, body.wide.firstSlot(r) - from)
         from = body.wide.firstSlot(r) + body.wide.slots(r)
     }
-    zeroRun(from, body.frameSlots - from)
+    zeroRun(from, end - from)
 }
 
 /// Zeroes `count` slots from the one of `first`, with rax zero.

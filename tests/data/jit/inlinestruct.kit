@@ -1,0 +1,136 @@
+// Small methods on structs, inlined into loops: copies of struct parameters and results, byrefs into the
+// copies, a lazily initialized table met first inside a loop, and faults that the call raises.
+
+struct Flags(val bits: Int) {
+    fun has(b: Int): Boolean = (bits and b) == b
+}
+
+enum class Kind(val text: String) {
+    Word("word"),
+    Number("number"),
+    Space("space")
+}
+
+struct Token {
+    val start: Int
+    val tag: Int
+    val name: String
+    val flags: Flags
+
+    constructor fun of(start: Int, tag: Int, name: String): Token =
+        Token { start, tag, name, flags = Flags(start % 4) }
+
+    val kind: Kind get() = Kind.entries[tag]
+    fun label(): String = name
+    fun end(width: Int): Int = start + width
+    fun moved(by: Int): Token = Token.of(start + by, tag, name)
+}
+
+class Cursor(val tokens: Array<Token>) {
+    var pos = 0
+    fun cur(): Token = tokens[pos]
+}
+
+// A copy that has loaded a struct before it finds that its table is not initialized, and leaves for the call:
+// the values the loop keeps in registers must be there after it.
+enum class Late(val id: Int) {
+    First(1),
+    Second(2)
+}
+
+class Row(val tokens: Array<Token>) {
+    var pos = 0
+    fun late(x: Int, y: Int, z: Int, w: Int): Int {
+        val token = tokens[pos]
+        val table = Late.entries
+        return table[x and 1].id + y + z + w
+    }
+}
+
+fun leaving(row: Row, rounds: Int): Int {
+    var a = 1
+    var b = 2
+    var c = 3
+    var d = 4
+    var e = 5
+    var f = 6
+    var g = 7
+    var sum = 0
+    for (i in 0..<rounds) {
+        row.pos = i % row.tokens.size
+        sum += row.late(a, c, e, g) + row.late(b, d, f, a)
+        a += b
+        b += c
+        c += d
+        d += e
+        e += f
+        f += g
+        g = (g + a) % 1000
+        sum = (sum + a + b + c + d + e + f + g) % 1000000
+    }
+    return sum
+}
+
+// Reads through struct copies, with more live values than there are registers.
+fun walk(cursor: Cursor, rounds: Int): Int {
+    var a = 1
+    var b = 2
+    var c = 3
+    var d = 4
+    var e = 5
+    var f = 6
+    var g = 7
+    var sum = 0
+    for (i in 0..<rounds) {
+        cursor.pos = i % cursor.tokens.size
+        val token = cursor.cur()
+        sum += token.kind.ordinal + token.end(2) + token.label().length
+        if (token.flags.has(1)) sum += a + b + c
+        val next = token.moved(d)
+        sum += next.start + next.kind.text.length
+        a += e
+        b += f
+        c += g
+        sum = (sum + a + b + c + d + e + f + g) % 1000000
+    }
+    return sum
+}
+
+// Strings built as the loop runs are only held by struct copies across allocations.
+fun names(rounds: Int): Int {
+    var total = 0
+    var kept = Token.of(0, 0, "")
+    for (i in 0..<rounds) {
+        val token = Token.of(i, i % 3, "n$i")
+        val junk = "junk$i$i"
+        total += token.label().length + kept.label().length + junk.length
+        if (i % 7 == 0) kept = token.moved(1)
+    }
+    return total + kept.start
+}
+
+fun past(cursor: Cursor, rounds: Int): Int {
+    var sum = 0
+    for (i in 0..<rounds) {
+        cursor.pos = i
+        sum += cursor.cur().start
+    }
+    return sum
+}
+
+fun badKind(rounds: Int): Int {
+    var sum = 0
+    for (i in 0..<rounds) sum += Token.of(i, i, "x").kind.ordinal
+    return sum
+}
+
+fun main() {
+    val cursor = Cursor(Array<Token>(50) { Token.of(it, it % 3, "t$it") })
+    println(leaving(Row(cursor.tokens), 3000))
+    println(walk(cursor, 20000))
+    println(names(30000))
+    println(past(cursor, 10))
+    val which = 1
+    if (which == 1) println(past(cursor, 60))
+    println(badKind(9))
+}

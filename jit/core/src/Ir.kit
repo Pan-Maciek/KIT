@@ -70,7 +70,8 @@ fun registerFields(instr: Instr): Int {
         Family.None -> when (instr.op) {
             Op.Mov, Op.Not, Op.NonNull, Op.ArrayLen, Op.StringLen, Op.FieldArrayLen, Op.IsType,
                 Op.ArrayFreeze, Op.NewInline, Op.Ret, Op.RetErr, Op.Br, Op.Switch, Op.Throw, Op.ClosureCap, Op.BitOp -> a
-            Op.EqF64Same -> a or b
+            Op.RefField, Op.RefLocal -> a
+            Op.EqF64Same, Op.RefElem -> a or b
             else -> if (isConversion(instr.op)) a else 0
         }
         Family.FieldLoad, Family.Neg, Family.Convert, Family.Print, Family.Hash, Family.ArrayNew,
@@ -79,7 +80,8 @@ fun registerFields(instr: Instr): Int {
         Family.FieldStore -> a or 4
         Family.ArrayStore -> a or b or 4
         Family.GlobalLoad -> 0
-        Family.RefLoad, Family.RefStore -> 0
+        Family.RefLoad -> a
+        Family.RefStore -> a or 4
         else -> a or b
     }
 }

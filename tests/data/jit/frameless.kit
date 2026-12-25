@@ -7,10 +7,10 @@ struct Pair(val name: String, val count: Int) {
     fun swapped(other: Pair): Pair = Pair(other.name, count)
 }
 
-enum Color {
-    Red,
-    Green,
-    Blue
+enum class Color(val id: Int) {
+    Red(0),
+    Green(1),
+    Blue(2)
 }
 
 struct Tagged(val tag: Int, val pair: Pair) {
@@ -25,7 +25,14 @@ private fun churn(): String {
 }
 
 val greeting: String = churn()
-val failing: Int = run { val a = Array<Int>(1); a[greeting.length] }
+private fun fail(): Int {
+    val a = Array<Int>(1)
+    return a[greeting.length]
+}
+
+object Failing {
+    val value: Int = fail()
+}
 
 fun greet(pair: Pair, held: String): String {
     val kept = pair.name
@@ -38,7 +45,7 @@ fun at(pairs: Array<Pair>, i: Int): Int {
     return kept[i].total(1)
 }
 
-fun broken(pair: Pair): Int = pair.count + failing
+fun broken(pair: Pair): Int = pair.count + Failing.value
 
 fun main() {
     var sum = 0
@@ -46,7 +53,7 @@ fun main() {
     for (i in 0..<3000) {
         val pair = Pair("p$i", i)
         val tagged = Tagged(i % 3, pair)
-        sum += tagged.color().ordinal + pair.total(2) + greet(pair, held).length + tagged.pair.swapped(pair).count
+        sum += tagged.color().id + pair.total(2) + greet(pair, held).length + tagged.pair.swapped(pair).count
     }
     println(sum)
     println(greet(Pair(greeting, 0), held))

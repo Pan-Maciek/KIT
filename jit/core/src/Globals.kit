@@ -53,7 +53,12 @@ internal fun emitConstImmortal(instr: Instr, layout: Layout) {
         cmp(ecx, 1)
         jcc(Cond.ne, miss)
         asm.bind(done)
-        body.immortalMiss(miss, done, type, many)
+        // An inlined copy runs no initializer: the call it stands for does.
+        if (body.bail >= 0) {
+            body.raise(0, miss)
+        } else {
+            body.immortalMiss(miss, done, type, many)
+        }
     }
     if (instr.op == Op.ConstEntries) {
         runtimeValue(rax, ValueKind.ImmortalEntries, type, 0)
