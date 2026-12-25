@@ -321,6 +321,47 @@ void JitImpl::compile(const FnBody& b, int tier) {
   install(b, tier);
 }
 
+// Tier 1 has no bets, inlining or OSR renumbering. For this subset the only changes to
+// instructions on instantiation are storage modifiers. Everything else that varies is
+// either encoded here or fetched through the new body's pool. Unknown templates opt out.
+static std::string tier_one_key(JitImpl& jit, const FnBody& b) {
+  if (b.has_wide() || !b.fn->handlers.empty()) return {};
+  std::string key;
+  auto put = [&](uint32_t v) { key.append(reinterpret_cast<const char*>(&v), sizeof v); };
+  put(b.fn_index);
+  put(b.frame_slots);
+  for (const Type& t : b.reg_types) {
+    key.push_back(static_cast<char>(t.kind));
+    key.push_back(t.is_nullable());
+  }
+  for (uint32_t offset : b.member_offset) put(offset);
+  for (std::size_t bi = 0; bi < b.fn->blocks.size(); ++bi) {
+    const auto& original = b.fn->blocks[bi].instrs;
+    for (std::size_t i = 0; i < original.size(); ++i) {
+      const Instr& in = b.block_start[bi][i];
+      if (in.op != original[i].op) return {};  // call.t may change operands too
+      if (is_t_op(original[i])) key.push_back(static_cast<char>(in.mod));
+      const Family family = op_family(in.op);
+      if (is_arithmetic(family) || is_compare(family)) continue;
+      switch (in.op) {
+        case Op::ConstI32: case Op::ConstI64: case Op::ConstF64: case Op::ConstBool:
+        case Op::ConstNull: case Op::ConstStr: case Op::Default: case Op::Mov:
+        case Op::Not: case Op::NonNull: case Op::Br: case Op::Jmp: case Op::Switch:
+        case Op::Ret: case Op::Trap: case Op::ArrayLen: case Op::StringLen:
+        case Op::ArrayNew: case Op::ArrayLoad: case Op::ArrayStore:
+        case Op::FieldLoad: case Op::FieldStore: break;
+        case Op::New: put(b.member_mt[in.imm]->base_size); break;
+        case Op::CallIface: key.push_back(b.call_gvm[in.imm] == kNoGvm); break;
+        case Op::Call:
+          if (!b.call_target[in.imm] && !jit.resolve_call(b, in.imm)) return {};
+          break;
+        default: return {};
+      }
+    }
+  }
+  return key;
+}
+
 void* JitImpl::build(const FnBody& b, int tier, const std::vector<DeoptPoint>* plan, const FnBody* view) {
   const FnBody& code_body = view ? *view : b;
   const Function& fn = *code_body.fn;
@@ -329,6 +370,25 @@ void* JitImpl::build(const FnBody& b, int tier, const std::vector<DeoptPoint>* p
   if (tier == 1 && !b.profile) b.profile = std::make_unique<Profile>(fn.blocks.size(), fn.calls.size());
   // A generic body is compiled so that another instantiation may run the code.
   const bool share = shares(b);
+  std::string shape;
+  const TierOneTemplate* prior = nullptr;
+  if (tier == 1 && share && !dump && !view && !plan) {
+    shape = tier_one_key(*this, b);
+    if (!shape.empty()) {
+      if (auto it = tier_one.find(shape); it != tier_one.end()) prior = &it->second;
+    }
+  }
+  if (prior && !options.check_facts) {
+    fill_pool(b, b, tier, prior->slots);
+    b.tier_code[tier] = prior->body->tier_code[tier];
+    b.osr_entries[tier] = prior->body->osr_entries[tier];
+    ++stats.compiled;
+    ++stats.tiered;
+    ++stats.shared;
+    ++stats.reused_tier1;
+    if (options.log) log::write("jit", "reuse {} tier 1", body_name(b));
+    return b.tier_code[tier];
+  }
   jit_backend::BodyImage image = backend->compile_body(*this, code_body, tier, plan, share, dump);
   if (image.failed) jit_fatal(std::format("cannot compile '{}'", fn.name));
   const std::vector<uint8_t>& code = image.code;
@@ -388,6 +448,13 @@ void* JitImpl::build(const FnBody& b, int tier, const std::vector<DeoptPoint>* p
     b.osr_entries[tier].assign(fn.blocks.size(), nullptr);
     for (std::size_t bi = 0; bi < fn.blocks.size(); ++bi)
       if (osr[bi] != kNoOffset) b.osr_entries[tier][bi] = static_cast<char*>(fnptr) + osr[bi];
+  }
+  if (prior) {
+    // In checking mode the byte and slot lookup above must find exactly this entry.
+    if (!same || prior->body->tier_code[tier] != fnptr || prior->body->osr_entries[tier] != b.osr_entries[tier])
+      jit_fatal(std::format("incompatible tier 1 template for '{}'", body_name(b)));
+  } else if (!shape.empty()) {
+    tier_one.emplace(std::move(shape), TierOneTemplate{&b, std::move(image.slots)});
   }
   if (tier == 2 && plan) {
     b.deopt_pools.resize(b.deopts.size(), nullptr);

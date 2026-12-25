@@ -339,6 +339,11 @@ struct JitImpl {
   void** code_table = nullptr;
   const FnBody** body_table = nullptr;
   std::unordered_map<std::string, void*> shared_code;  // shared_key -> entry
+  struct TierOneTemplate {
+    const FnBody* body;
+    std::vector<PoolSlot> slots;
+  };
+  std::unordered_map<std::string, TierOneTemplate> tier_one;
   bool precompiling = false;
 
   // A trait accessor slot that every implementor backs with a stored field at one offset: the getter that loads it,

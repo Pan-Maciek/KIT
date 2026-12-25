@@ -172,6 +172,20 @@ TEST(sharing_hot_loops) {
   const Run r = check(m);
   CHECK_EQ(r.outcome.as_i32(), 30000 + 300000);
   CHECK(r.stats.shared > 0);
+  JitOptions o;
+  o.tier_loops = 5;
+  o.t1_loops = 1000000;
+  const Run reused = run(m, o);
+  CHECK_EQ(reused.outcome.show(), r.outcome.show());
+  CHECK(reused.stats.reused_tier1 > 0);
+  CHECK(reused.stats.osr_entries >= 2);
+  o.check_facts = true;
+  const Run verified = run(m, o);
+  CHECK_EQ(verified.outcome.show(), r.outcome.show());
+  CHECK_EQ(verified.stats.reused_tier1, 0u);
+  o.check_facts = false;
+  o.sharing = false;
+  CHECK_EQ(run(m, o).stats.reused_tier1, 0u);
 }
 
 // Hot code is shared too (tier 2 and tier 3): each activation has its own callees, receiver

@@ -455,17 +455,20 @@ it moves into.
 the machine stack, and its error stubs build the frame from them. Code with bets, and the baseline it
 resumes in, always has a frame.
 
-**The rule.** Two compilations are one piece of code when the function, the tier, the list of pool slots
-and **the bytes** are all equal. There is no separate description of compatible types: a different field
-offset, width, signedness, GC map or type-test form gives different bytes. So references share with each
-other, `size` can share across primitives and references, and `Int` and `UInt` `get` share while their
-ordered comparisons do not. Each body is still compiled before the comparison, so sharing saves code, not
-compile time. Two tier 3 compilations share when they bet at the same places, even on different receiver
-classes, since those are pool values. `KIT_SHARE=0` turns sharing off. Tests: `tests/jit/sharing.cpp`.
+**Tier 1 reuse.** Before emitting code for a generic function, `tier_one_key` checks the frame size,
+register kinds and nullability, field offsets, quickened storage kinds, allocation sizes and dispatch
+forms. On a hit the body gets the same code and OSR entries with a fresh pool and profile.
+`JitStats::reused_tier1` counts skipped emissions. With `KIT_CHECK_FACTS=1` a hit instead regenerates
+the code and verifies the byte and slot match and the OSR entries. Wide bodies, handlers, dumps and
+instructions outside the supported subset bypass this shortcut.
+
+**General sharing.** All emitted generic code uses a second lookup by function, tier, pool slots and
+machine bytes. This still shares across different representations when they yield identical code,
+including tier 3 bets at the same sites on different receiver classes. `KIT_SHARE=0` turns both
+lookups off. Tests live in `tests/jit/sharing.cpp`.
 
 **Not done:**
-- A body is compiled before it can be compared, so a hot instantiation still costs compile time even when
-  its code already exists.
+- Tiers 0, 2 and 3 still compile each body before comparing it.
 - Code that differs only in constants a pool could supply (a struct's size, a field offset) is not shared.
 - Only type arguments are considered: two unrelated functions with equal bytes are compiled and kept apart.
 

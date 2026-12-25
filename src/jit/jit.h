@@ -101,6 +101,7 @@ void set_default_jit_file(std::string path);
 struct JitStats {
   uint64_t compiled = 0;    // bodies compiled
   uint64_t precompiled = 0; // bodies made with precompiled code
+  uint64_t reused_tier1 = 0;  // shared tier 1 entries that skipped machine code generation
   uint64_t shared = 0;      // compilations (or precompiled bodies) that got code another instantiation had
   uint64_t shared_hot = 0;  // of those, tier 2 and 3 compilations
   uint64_t code_bytes = 0;  // machine code generated for bodies (shared code once)
