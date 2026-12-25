@@ -22,17 +22,10 @@ internal fun emitFieldLoad(instr: Instr, layout: Layout): Boolean {
 context(asm: Assembler, body: BodyState)
 internal fun emitArrayLoad(instr: Instr, layout: Layout): Boolean {
     if (instr.type == TypeKind.Param) return loadStructElement(instr, layout)
-    // With no fault edge, use the cached base in the address and load an Int straight
-    // into its pin. Fetch the index first to clear its high half before taking the base.
+    // Fetch the index first to clear its high half before taking the cached base.
     if (instr.inBounds && instr.nonNull && !instr.immB) {
         fetch(ecx, instr.b)
         val from = ptr(cached(instr.a, rax), rcx, sizeOf(instr.type), instr.offset)
-        val pin = body.cache.pin(instr.dst)
-        if (pin >= 0 && instr.type == TypeKind.I32) {
-            mov(Gp32(cacheRegister(pin).id), from)
-            defined(instr.dst)
-            return true
-        }
         return loadInto(instr, layout, from)
     }
     checkElement(instr, layout)
@@ -116,6 +109,14 @@ internal fun sizeOf(storage: TypeKind): Int = when (storage) {
 /// Loads the value at `from` into the destination, checking a non-null one.
 context(asm: Assembler, body: BodyState)
 private fun loadInto(instr: Instr, layout: Layout, from: Mem): Boolean {
+    // All receiver and index checks precede this point. A checked load still needs
+    // the old destination at its fault edge, so stage that one in rdx.
+    val pin = body.cache.pin(instr.dst)
+    if (pin >= 0 && !instr.checkLoad) {
+        if (!loadTo(instr.type, from, cacheRegister(pin))) return false
+        defined(instr.dst)
+        return true
+    }
     if (!load(instr.type, from)) return false
     if (instr.checkLoad) checkLoaded(layout.raiseUninitialized)
     define(instr.dst, rdx)
@@ -132,14 +133,18 @@ internal fun checkLoaded(kind: Int) {
 
 /// Loads the value at `from` into rdx, extending narrow ones. False if the type is not known.
 context(asm: Assembler)
-internal fun load(storage: TypeKind, from: Mem): Boolean {
+internal fun load(storage: TypeKind, from: Mem): Boolean = loadTo(storage, from, rdx)
+
+context(asm: Assembler)
+private fun loadTo(storage: TypeKind, from: Mem, dst: Gp64): Boolean {
+    val narrow = Gp32(dst.id)
     when (storage) {
-        TypeKind.I8 -> movsx8(edx, from)
-        TypeKind.Bool, TypeKind.U8 -> movzx8(edx, from)
-        TypeKind.I16 -> movsx16(edx, from)
-        TypeKind.U16 -> movzx16(edx, from)
-        TypeKind.I32, TypeKind.U32, TypeKind.Char -> mov(edx, from)
-        TypeKind.I64, TypeKind.U64, TypeKind.F64, TypeKind.Ref -> mov(rdx, from)
+        TypeKind.I8 -> movsx8(narrow, from)
+        TypeKind.Bool, TypeKind.U8 -> movzx8(narrow, from)
+        TypeKind.I16 -> movsx16(narrow, from)
+        TypeKind.U16 -> movzx16(narrow, from)
+        TypeKind.I32, TypeKind.U32, TypeKind.Char -> mov(narrow, from)
+        TypeKind.I64, TypeKind.U64, TypeKind.F64, TypeKind.Ref -> mov(dst, from)
         else -> return false
     }
     return true

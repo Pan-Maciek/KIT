@@ -14,18 +14,20 @@ fun optimizeSsa(ssa: Ssa, wide: WideValues, nonNullRegisters: Array<Boolean>, pa
     reuse(ssa, wide, facts)
     facts.applyReplacements()
     removeTrivialPhis(ssa, facts)
-    val definers = Array<Node?>(ssa.values()) { null }
-    for (block in ssa.blocks) for (node in block.nodes) {
-        if (ssa.isValue(node.instr.dst)) definers[node.instr.dst - ssa.registers] = node
-    }
+    val definers = facts.definers
     hoist(ssa, wide, facts, definers)
     elideBounds(ssa, facts.idom, definers)
+    if (foldBranches(ssa, definers)) removeTrivialPhis(ssa, facts)
     removeDead(ssa, definers)
 }
 
 /// What is known of the values.
 private class Facts(val ssa: Ssa, private val nonNullRegisters: Array<Boolean>, params: Int) {
     val idom = dominators(ssa.preds)
+    val definers = Array<Node?>(ssa.values()) { null }
+    // A load can only match another access in the same version of memory.
+    val memory = Array<Int>(ssa.blocks.size())
+    var version = 0
     /// The value that stands in for each one, or -1.
     val replacements = Array<Int>(ssa.values()) { -1 }
     /// Whether the value is not null wherever it is.
@@ -144,16 +146,29 @@ private fun writesMemory(instr: Instr, wide: WideValues): Boolean =
 // on the other hand, have already succeeded on reaching a second identical access.
 private struct Expression(
     val op: Op, val type: TypeKind, val immediate: Boolean, val checkLoad: Boolean,
-    val a: Int, val offset: Int, val second: Long
+    val a: Int, val offset: Int, val second: Long, val memory: Int
 )
 
-private fun key(instr: Instr): Expression = Expression(
-    instr.op, instr.type, instr.immB, instr.checkLoad, instr.a, instr.offset,
-    if (instr.immB) instr.imm else instr.b.toLong()
+// Name stores like the loads they can satisfy. Truncating stores, inline structs and
+// checked reference loads must still go through their normal templates.
+private fun key(instr: Instr, op: Op, memory: Int): Expression = Expression(
+    op, instr.type, instr.immB, instr.checkLoad, instr.a, instr.offset,
+    if (instr.immB) instr.imm else instr.b.toLong(), memory
 )
+
+private fun forwardedLoad(instr: Instr): Op? {
+    if (instr.type != TypeKind.I32 && instr.type != TypeKind.U32 && instr.type != TypeKind.Char &&
+        instr.type != TypeKind.I64 && instr.type != TypeKind.U64 && instr.type != TypeKind.F64 &&
+        instr.type != TypeKind.Ref) return null
+    return when (instr.op) {
+        Op.FieldStore -> Op.FieldLoad
+        Op.ArrayStore -> Op.ArrayLoad
+        else -> null
+    }
+}
 
 /// Walking the dominator tree: a computation or a length that a dominating block has is that one's
-/// value, and so is a load that the same block has, with nothing written in between. What has been
+/// value, and so is a load along a single-predecessor path without writes. What has been
 /// read through is not tested for null again.
 private fun reuse(ssa: Ssa, wide: WideValues, facts: Facts) {
     val count = ssa.blocks.size()
@@ -198,14 +213,26 @@ private fun reuse(ssa: Ssa, wide: WideValues, facts: Facts) {
 private fun reuseInBlock(ssa: Ssa, wide: WideValues, facts: Facts, block: Int, computed: HashMap<Expression, Int>, added: ArrayList<Expression>,
     known: Array<Boolean>, learned: ArrayList<Int>
 ) {
-    val loads = HashMap<Expression, Int>()
+    val preds = ssa.preds[block]
+    var memory = if (preds.size() == 1) facts.memory[preds[0]] else 0
+    if (memory == 0) {
+        facts.version++
+        memory = facts.version
+    }
     val kept = ArrayList<Node>()
     for (node in ssa.blocks[block].nodes) {
         renameReads(node) { facts.resolve(it) }
+        if (ssa.isValue(node.instr.dst)) {
+            val by = fold(ssa, facts.definers, node)
+            if (by >= 0) {
+                facts.replace(node.instr.dst, by)
+                continue
+            }
+        }
         val instr = node.instr
         val dst = instr.dst
-        if (ssa.isValue(dst) && (isPureArithmetic(instr) || isLength(instr))) {
-            val name = key(instr)
+        if (ssa.isValue(dst) && (isPureArithmetic(instr) || isLength(instr) || isLoad(instr))) {
+            val name = key(instr, instr.op, if (isLoad(instr)) memory else 0)
             val prior = computed.getOrDefault(name, -1)
             if (prior >= 0) {
                 facts.replace(dst, prior)
@@ -213,14 +240,6 @@ private fun reuseInBlock(ssa: Ssa, wide: WideValues, facts: Facts, block: Int, c
             }
             computed[name] = dst
             added.add(name)
-        } else if (ssa.isValue(dst) && isLoad(instr)) {
-            val name = key(instr)
-            val prior = loads.getOrDefault(name, -1)
-            if (prior >= 0) {
-                facts.replace(dst, prior)
-                continue
-            }
-            loads[name] = dst
         }
         if (dereferences(instr) && ssa.isValue(instr.a)) {
             val object_ = instr.a - ssa.registers
@@ -233,9 +252,22 @@ private fun reuseInBlock(ssa: Ssa, wide: WideValues, facts: Facts, block: Int, c
             if (facts.dereferencedIn[object_] < 0) facts.dereferencedIn[object_] = block
         }
         if (makesObject(instr) && ssa.isValue(dst)) facts.nonNull[dst - ssa.registers] = true
-        if (!loads.isEmpty() && writesMemory(node.instr, wide)) loads.clear()
+        if (ssa.isValue(dst)) facts.definers[dst - ssa.registers] = node
+        if (writesMemory(node.instr, wide)) {
+            facts.version++
+            memory = facts.version
+            val load = forwardedLoad(instr)
+            if (load != null && ssa.isValue(instr.c)) {
+                val name = key(instr, load, memory)
+                computed[name] = instr.c
+                added.add(name)
+            }
+        }
         kept.add(node)
     }
+    // A synthetic inliner guard can leave before the preceding operation succeeds.
+    val last = kept[kept.size() - 1].instr
+    if (last.op != Op.Br || last.a != kNoReg) facts.memory[block] = memory
     ssa.blocks[block].nodes = kept
 }
 

@@ -1,0 +1,108 @@
+package jit.core
+
+import kit.collection.*
+import kit.core.*
+
+private fun literal(ssa: Ssa, defs: Array<Node?>, value: Int): Long? {
+    if (!ssa.isValue(value)) return null
+    val node = defs[value - ssa.registers] ?: return null
+    return when (node.instr.op) {
+        Op.ConstI32 -> node.instr.imm.toInt().toLong()
+        Op.ConstI64, Op.ConstBool -> node.instr.imm
+        else -> null
+    }
+}
+
+private fun constant(node: Node, op: Op, value: Long) {
+    val old = node.instr
+    node.instr = Instr(op, Family.None, TypeKind.Void, 0, old.dst, kNoReg, kNoReg, kNoReg, value,
+        0, 0, old.lastUse, kNoReg, kNoReg, old.typeRegister)
+}
+
+// Return the value to substitute for an identity, or fold the instruction in place.
+// Leave floating point, division and remainder alone, including all their fault edges.
+internal fun fold(ssa: Ssa, defs: Array<Node?>, node: Node): Int {
+    val instr = node.instr
+    if (!ssa.isValue(instr.a)) return -1
+    if (instr.op == Op.Not) {
+        val a = literal(ssa, defs, instr.a) ?: return -1
+        constant(node, Op.ConstBool, if (a == 0L) 1L else 0L)
+        return -1
+    }
+    val narrow = instr.type == TypeKind.I32
+    if (!narrow && instr.type != TypeKind.I64 && instr.type != TypeKind.Bool) return -1
+    val family = instr.family
+    when (family) {
+        Family.Add, Family.Sub, Family.Mul, Family.And, Family.Or, Family.Xor,
+            Family.Eq, Family.Ne, Family.Lt, Family.Le, Family.Gt, Family.Ge -> {}
+        else -> return -1
+    }
+    val rhs = if (instr.immB) instr.imm else literal(ssa, defs, instr.b) ?: return -1
+    val b = if (narrow) rhs.toInt().toLong() else rhs
+    if (b == 0L && (family == Family.Add || family == Family.Sub || family == Family.Or || family == Family.Xor))
+        return instr.a
+    if (b == 1L && family == Family.Mul || b == -1L && family == Family.And) return instr.a
+    val a = literal(ssa, defs, instr.a) ?: return -1
+    val result = when (instr.family) {
+        Family.Add -> a + b
+        Family.Sub -> a - b
+        Family.Mul -> a * b
+        Family.And -> a and b
+        Family.Or -> a or b
+        Family.Xor -> a xor b
+        else -> {
+            val answer = when (instr.family) {
+                Family.Eq -> a == b
+                Family.Ne -> a != b
+                Family.Lt -> a < b
+                Family.Le -> a <= b
+                Family.Gt -> a > b
+                Family.Ge -> a >= b
+                else -> return -1
+            }
+            constant(node, Op.ConstBool, if (answer) 1L else 0L)
+            return -1
+        }
+    }
+    val op = if (narrow) Op.ConstI32 else if (instr.type == TypeKind.Bool) Op.ConstBool else Op.ConstI64
+    constant(node, op, if (narrow) result.toInt().toLong() else result)
+    return -1
+}
+
+// Do this after the passes using dominance. Layout discards unreachable arms and
+// renumbers targets. Each surviving phi must still pick by predecessor identity.
+internal fun foldBranches(ssa: Ssa, defs: Array<Node?>): Boolean {
+    var changed = false
+    for (block in ssa.blocks) {
+        val nodes = block.nodes
+        val last = nodes[nodes.size() - 1].instr
+        if (last.op != Op.Br || !ssa.isValue(last.a)) continue
+        val test = defs[last.a - ssa.registers] ?: continue
+        if (test.instr.op != Op.ConstBool) continue
+        nodes[nodes.size() - 1] = jumpTo(if (test.instr.imm != 0L) last.b else last.c)
+        changed = true
+    }
+    if (!changed) return false
+    val place = Array<Int>(ssa.blocks.size()) { -1 }
+    ssa.blocks = layoutWithPositions(ssa.blocks, place)
+    val preds = predecessors(ssa.blocks)
+    val old = Array<Int>(ssa.blocks.size())
+    for (b in place.indices) if (place[b] >= 0) old[place[b]] = b
+    val phis = ArrayList<ArrayList<Phi>>()
+    for (b in old.indices) {
+        val kept = ArrayList<Phi>()
+        if (ssa.phis[old[b]].size() > 0) {
+            val before = ssa.preds[old[b]]
+            val positions = Array<Int>(preds[b].size()) { before.indexOf(old[preds[b][it]]) }
+            for (phi in ssa.phis[old[b]]) {
+                kept.add(Phi(phi.dst, Array<Int>(positions.size) { phi.args[positions[it]] }))
+            }
+        }
+        phis.add(kept)
+    }
+    ssa.phis.clear()
+    for (list in phis) ssa.phis.add(list)
+    ssa.preds = preds
+    for (i in 0..<ssa.values()) ssa.definedIn[i] = place[ssa.definedIn[i]]
+    return true
+}

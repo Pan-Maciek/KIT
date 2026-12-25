@@ -49,7 +49,10 @@ fun predecessors(blocks: ArrayList<Block>): ArrayList<ArrayList<Int>> {
 }
 
 /// The blocks that can be reached, in reverse postorder, with targets, `isHeader` and `pred` to match.
-fun layout(blocks: ArrayList<Block>): ArrayList<Block> {
+fun layout(blocks: ArrayList<Block>): ArrayList<Block> =
+    layoutWithPositions(blocks, Array<Int>(blocks.size()) { -1 })
+
+internal fun layoutWithPositions(blocks: ArrayList<Block>, place: Array<Int>): ArrayList<Block> {
     val count = blocks.size()
     val visited = Array<Boolean>(count)
     val postorder = ArrayList<Int>()
@@ -74,7 +77,6 @@ fun layout(blocks: ArrayList<Block>): ArrayList<Block> {
             postorder.add(block)
         }
     }
-    val place = Array<Int>(count) { -1 }
     val result = ArrayList<Block>()
     for (i in 0..<postorder.size()) {
         val block = postorder[postorder.size() - 1 - i]

@@ -108,6 +108,24 @@ fun differences(a: Array<Int>): Int {
     return total
 }
 
+// Include empty and singleton arrays. Both loops must fall through without an access.
+fun neighbours(a: Array<Long>, b: Array<Byte>, cell: Cell): Long {
+    var total = 0L
+    var i = a.size - 1
+    while (i >= 0) {
+        cell.value = i
+        a[i] = cell.value.toLong() * 4294967297L
+        total += a[i] + b[i].toLong()
+        i--
+    }
+    i = 0
+    while (i < a.size - 1) {
+        total += a[i + 1] - a[i]
+        i++
+    }
+    return total
+}
+
 fun beyond(a: Array<Int>): Int {
     var at = 0
     var before = 0
@@ -132,5 +150,8 @@ fun main() {
     println(returned(100))
     println(expressions(11L, 3L))
     for (n in arrayOf(0, 1, 2, 257)) println(differences(Array<Int>(n)))
+    for (n in arrayOf(0, 1, 2, 257)) {
+        println(neighbours(Array<Long>(n), Array<Byte>(n) { (it - 113).toByte() }, Cell(0)))
+    }
     println(beyond(Array<Int>(9) { i -> i }))
 }

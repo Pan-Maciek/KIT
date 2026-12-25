@@ -1,0 +1,220 @@
+package jit.core
+
+import kit.collection.*
+import kit.core.*
+import kit.memory.Arena
+import kit.test.*
+
+// Look at the optimized nodes themselves: a correct result alone would also pass if
+// every check were left in place. Registers 0 and 1 are distinct array parameters.
+private fun op(code: Op, dst: Int, a: Int, b: Int, c: Int): Node {
+    val family = when (code) {
+        Op.ArrayLoad -> Family.ArrayLoad
+        Op.ArrayStore -> Family.ArrayStore
+        Op.ArrayNew -> Family.ArrayNew
+        Op.FieldLoad -> Family.FieldLoad
+        Op.FieldStore -> Family.FieldStore
+        Op.Ge -> Family.Ge
+        Op.Div -> Family.Div
+        Op.And -> Family.And
+        Op.Add -> Family.Add
+        Op.Sub -> Family.Sub
+        Op.Eq -> Family.Eq
+        Op.Lt -> Family.Lt
+        else -> Family.None
+    }
+    val immediate = code == Op.Add || code == Op.Sub || code == Op.And || code == Op.Ge
+    val instr = Instr(
+        code, family, TypeKind.I32, if (immediate) 1 else 0, dst, a, if (immediate) kNoReg else b,
+        c, b.toLong(), 0, 0, -1, a, b, dst
+    )
+    val node = Node(instr, null, null, null, Array<Int>(0), 1)
+    val reads = ArrayList<Int>()
+    readRegisters(node, reads)
+    node.reads = Array<Int>(reads.size()) { reads[it] }
+    return node
+}
+
+private fun branch(test: Int, yes: Int, no: Int): Node = op(Op.Br, kNoReg, test, yes, no)
+
+private fun block(nodes: Array<Node>): Block {
+    val list = ArrayList<Node>()
+    for (node in nodes) list.add(node)
+    return Block(list, false, -1)
+}
+
+private fun optimize(blocks: Array<Block>): Ssa {
+    val body = ArrayList<Block>()
+    for (b in blocks) body.add(b)
+    val wide = WideValues(ScopedArray<Int>(0), ScopedArray<Int>(0))
+    val ssa = buildSsa(addPreheaders(body), 10, wide, Array<Boolean>(10) { it < 2 })!!
+    optimizeSsa(ssa, wide, Array<Boolean>(10), 2)
+    return ssa
+}
+
+@Test
+fun indicesRequireAGuardAtTheAccessAndIncrement() {
+    Arena(65536L).scope {
+        for (step in arrayOf(1, 2)) {
+            val store = op(Op.ArrayStore, kNoReg, 0, 2, 2)
+            val other = op(Op.ArrayLoad, 6, 1, 2, kNoReg)
+            val after = op(Op.ArrayLoad, 7, 0, 2, kNoReg)
+            optimize(arrayOf(
+                block(arrayOf(op(Op.ConstI32, 2, kNoReg, 0, kNoReg), op(Op.ArrayLen, 3, 0, kNoReg, kNoReg), jumpTo(1))),
+                block(arrayOf(op(Op.Lt, 4, 2, 3, kNoReg), branch(4, 2, 3))),
+                block(arrayOf(store, other, op(Op.Add, 2, 2, step, kNoReg), jumpTo(1))),
+                block(arrayOf(after, op(Op.Ret, kNoReg, 7, kNoReg, kNoReg)))
+            ))
+            assertThat(store.instr.inBounds).isEqualTo(step == 1)
+            assertThat(other.instr.inBounds).isEqualTo(false)
+            assertThat(after.instr.inBounds).isEqualTo(false)
+        }
+    }
+}
+
+@Test
+fun countedLoopNeedsAPositiveStartForPrevious() {
+    Arena(65536L).scope {
+        for (start in arrayOf(-1, 0, 1)) {
+            val current = op(Op.ArrayLoad, 6, 0, 2, kNoReg)
+            val previous = op(Op.ArrayLoad, 7, 0, 5, kNoReg)
+            optimize(arrayOf(
+                block(arrayOf(op(Op.ConstI32, 2, kNoReg, start, kNoReg), op(Op.ArrayLen, 3, 0, kNoReg, kNoReg),
+                    op(Op.Lt, 4, 2, 3, kNoReg), branch(4, 1, 4))),
+                block(arrayOf(op(Op.Sub, 3, 3, 1, kNoReg), jumpTo(2))),
+                block(arrayOf(current, op(Op.Sub, 5, 2, 1, kNoReg), previous,
+                    op(Op.Eq, 4, 2, 3, kNoReg), branch(4, 4, 3))),
+                block(arrayOf(op(Op.Add, 2, 2, 1, kNoReg), jumpTo(2))),
+                block(arrayOf(op(Op.Ret, kNoReg, 2, kNoReg, kNoReg)))
+            ))
+            assertThat(current.instr.inBounds).isEqualTo(start >= 0)
+            assertThat(previous.instr.inBounds).isEqualTo(start > 0)
+        }
+    }
+}
+
+@Test
+fun maskMustFitTheAllocatedLength() {
+    Arena(65536L).scope {
+        for (mask in arrayOf(-1, 255, 256)) {
+            val load = op(Op.ArrayLoad, 6, 1, 4, kNoReg)
+            optimize(arrayOf(block(arrayOf(
+                op(Op.ConstI32, 2, kNoReg, 256, kNoReg), op(Op.ArrayNew, 1, 2, kNoReg, kNoReg),
+                op(Op.ArrayLen, 3, 0, kNoReg, kNoReg), op(Op.And, 4, 3, mask, kNoReg),
+                load, op(Op.Ret, kNoReg, 6, kNoReg, kNoReg)
+            ))))
+            assertThat(load.instr.inBounds).isEqualTo(mask == 255)
+        }
+    }
+}
+
+@Test
+fun reverseNeedsTheSameLengthAndNextNeedsAStrictLimit() {
+    Arena(65536L).scope {
+        for (limit in arrayOf(0, 1)) {
+            val reverse = op(Op.ArrayLoad, 6, 0, 2, kNoReg)
+            optimize(arrayOf(
+                block(arrayOf(op(Op.ArrayLen, 3, limit, kNoReg, kNoReg), op(Op.Sub, 2, 3, 1, kNoReg), jumpTo(1))),
+                block(arrayOf(op(Op.Ge, 4, 2, 0, kNoReg), branch(4, 2, 3))),
+                block(arrayOf(reverse, op(Op.Sub, 2, 2, 1, kNoReg), jumpTo(1))),
+                block(arrayOf(op(Op.Ret, kNoReg, 2, kNoReg, kNoReg)))
+            ))
+            assertThat(reverse.instr.inBounds).isEqualTo(limit == 0)
+            val next = op(Op.ArrayLoad, 6, 0, 5, kNoReg)
+            optimize(arrayOf(
+                block(arrayOf(op(Op.ConstI32, 2, kNoReg, 0, kNoReg), op(Op.ArrayLen, 3, 0, kNoReg, kNoReg),
+                    op(Op.Sub, 3, 3, limit, kNoReg), jumpTo(1))),
+                block(arrayOf(op(Op.Lt, 4, 2, 3, kNoReg), branch(4, 2, 3))),
+                block(arrayOf(op(Op.Add, 5, 2, 1, kNoReg), next, op(Op.Add, 2, 2, 1, kNoReg), jumpTo(1))),
+                block(arrayOf(op(Op.Ret, kNoReg, 2, kNoReg, kNoReg)))
+            ))
+            assertThat(next.instr.inBounds).isEqualTo(limit == 1)
+        }
+    }
+}
+
+private fun count(ssa: Ssa, code: Op): Int {
+    var total = 0
+    for (b in ssa.blocks) for (node in b.nodes) if (node.instr.op == code) total++
+    return total
+}
+
+@Test
+fun loadsFollowStoresAndStopAtPossibleAliases() {
+    Arena(65536L).scope {
+        val ssa = optimize(arrayOf(
+            block(arrayOf(op(Op.ConstI32, 2, kNoReg, 0, kNoReg), op(Op.ConstI32, 3, kNoReg, 42, kNoReg),
+                op(Op.ArrayStore, kNoReg, 0, 2, 3), jumpTo(1))),
+            block(arrayOf(op(Op.ArrayLoad, 4, 0, 2, kNoReg), op(Op.ArrayStore, kNoReg, 1, 2, 2),
+                op(Op.ArrayLoad, 5, 0, 2, kNoReg), jumpTo(2))),
+            block(arrayOf(op(Op.ArrayLoad, 6, 0, 2, kNoReg), op(Op.FieldStore, kNoReg, 1, kNoReg, 4),
+                op(Op.FieldLoad, 7, 1, kNoReg, kNoReg), op(Op.Ret, kNoReg, 7, kNoReg, kNoReg)))
+        ))
+        assertThat(count(ssa, Op.ArrayLoad)).isEqualTo(1)
+        assertThat(count(ssa, Op.FieldLoad)).isEqualTo(0)
+        val store = ssa.blocks[0].nodes[2].instr
+        assertThat(ssa.blocks[2].nodes[1].instr.a).isEqualTo(store.c)
+    }
+}
+
+@Test
+fun joinsDiscardMemoryEvenWhenOnlyOnePathWrites() {
+    Arena(65536L).scope {
+        val ssa = optimize(arrayOf(
+            block(arrayOf(op(Op.FieldLoad, 2, 0, kNoReg, kNoReg), op(Op.Ge, 4, 2, 0, kNoReg), branch(4, 1, 2))),
+            block(arrayOf(op(Op.FieldStore, kNoReg, 1, kNoReg, 2), jumpTo(2))),
+            block(arrayOf(op(Op.FieldLoad, 5, 0, kNoReg, kNoReg), op(Op.Ret, kNoReg, 5, kNoReg, kNoReg)))
+        ))
+        assertThat(count(ssa, Op.FieldLoad)).isEqualTo(2)
+    }
+}
+
+@Test
+fun foldingWrapsAndPreservesTheChosenPhiInput() {
+    Arena(65536L).scope {
+        for (start in arrayOf(0, 2147483647)) {
+            val ssa = optimize(arrayOf(
+                block(arrayOf(op(Op.ConstI32, 2, kNoReg, start, kNoReg), op(Op.Add, 3, 2, 1, kNoReg),
+                    op(Op.Ge, 4, 3, 0, kNoReg), branch(4, 1, 2))),
+                block(arrayOf(op(Op.ConstI32, 5, kNoReg, 17, kNoReg), jumpTo(3))),
+                block(arrayOf(op(Op.ConstI32, 5, kNoReg, 31, kNoReg), jumpTo(3))),
+                block(arrayOf(op(Op.Add, 6, 5, 0, kNoReg), op(Op.Ret, kNoReg, 6, kNoReg, kNoReg)))
+            ))
+            assertThat(ssa.blocks.size()).isEqualTo(3)
+            assertThat(count(ssa, Op.Br)).isEqualTo(0)
+            assertThat(count(ssa, Op.Add)).isEqualTo(0)
+            assertThat(ssa.blocks[1].nodes[0].instr.imm).isEqualTo(if (start == 0) 17L else 31L)
+            assertThat(ssa.blocks[2].nodes[0].instr.a).isEqualTo(ssa.blocks[1].nodes[0].instr.dst)
+        }
+    }
+}
+
+@Test
+fun unusedDivisionStillFaults() {
+    Arena(65536L).scope {
+        val ssa = optimize(arrayOf(block(arrayOf(
+            op(Op.ConstI32, 2, kNoReg, 1, kNoReg), op(Op.ConstI32, 3, kNoReg, 0, kNoReg),
+            op(Op.Div, 4, 2, 3, kNoReg), op(Op.Ret, kNoReg, 2, kNoReg, kNoReg)
+        ))))
+        assertThat(count(ssa, Op.Div)).isEqualTo(1)
+    }
+}
+
+private fun access(node: Node, type: TypeKind, flags: Int): Node {
+    val old = node.instr
+    node.instr = Instr(old.op, old.family, type, flags, old.dst, old.a, old.b, old.c, old.imm, old.offset,
+        old.lengthOffset, old.lastUse, old.faultA, old.faultB, old.typeRegister)
+    return node
+}
+
+@Test
+fun forwardingPreservesNarrowingAndCheckedReferenceLoads() {
+    Arena(65536L).scope {
+        for (type in arrayOf(TypeKind.Ref, TypeKind.I8)) {
+            val store = access(op(Op.FieldStore, kNoReg, 0, kNoReg, 1), type, 0)
+            val load = access(op(Op.FieldLoad, 2, 0, kNoReg, kNoReg), type, if (type == TypeKind.Ref) 8 else 0)
+            val ssa = optimize(arrayOf(block(arrayOf(store, load, op(Op.Ret, kNoReg, 2, kNoReg, kNoReg)))))
+            assertThat(count(ssa, Op.FieldLoad)).isEqualTo(1)
+        }
+    }
+}

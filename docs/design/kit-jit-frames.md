@@ -189,16 +189,26 @@ Before pinning, a body with no handler and no `.try` call is rewritten
 - **Values.** Every write of a scalar register makes a value, with phis where paths meet. A `mov` disappears. Wide
   registers are memory and keep their numbers. The host's list of reads is checked against Kit's own table of
   operands; a body where they differ is left alone.
-- **Passes.** Trivial phis go; arithmetic that cannot fail and lengths are reused from dominating blocks, loads
-  within a block; a null check already made is dropped; what a loop computes afresh each time moves to its
-  preheader, if it cannot fail there; unused values go. A field or length also moves ahead of its loop when only
-  its register's type says the object is not null, as after a call: that is the Kit compiler's promise, which the
-  verifier does not check, so the moved load keeps its test.
+- **Passes.** The optimizer removes trivial phis, folds signed integer and boolean operations,
+  and simplifies integer identities. When a branch becomes constant it drops the unreachable arm
+  and updates phi inputs to match the surviving edges. Division, remainder and floating point
+  keep their original semantics. The optimizer also reuses nontrapping arithmetic and lengths
+  from dominating blocks, removes repeated null checks and drops unused pure values.
+- **Memory.** A load can reuse an earlier load or a matching full-width store along a path with
+  one predecessor per block. Joins, inliner guards, stores and calls invalidate prior loads.
+  A checked reference load cannot take its value from a store or an unchecked load. The store
+  and its write barrier stay in place.
+- **Loop invariants.** What the loop computes afresh each time moves to its preheader if it cannot
+  fail there. A field or length also moves ahead of its loop when only its register's type says the
+  object is not null, as after a call. The moved load keeps its test in that case.
 - **Bounds** ([Bounds.kit](../../jit/core/src/Bounds.kit)). A unit-step counter with a constant
   nonnegative start needs a dominating length guard on both the access and the increment, or
   the counted loop's entry and last-index tests. The previous index needs a positive start.
-  A constant or masked index can also fit a known allocation. An unproved access keeps its
-  original fault site. With both checks proved an integer load can target its pin directly.
+  A guard of `i < a.size - 1` also covers `i + 1`. A reverse counter starts at `a.size - 1`
+  and tests `i >= 0` before the access and decrement. A constant or masked index can also fit
+  a known allocation. An unproved access keeps its original fault site. Scalar field and element
+  loads can target their pinned registers directly after the receiver and index checks. A load
+  that still has to check its result uses a scratch register.
 - **Back to registers.** A value takes the register it was made from where nothing else live needs it, else a new
   one in a slot past the frame's own. Phis left in different registers become moves on their edges.
 - **What the host is told.** The code comes with how many slots it adds and which of them hold references; the

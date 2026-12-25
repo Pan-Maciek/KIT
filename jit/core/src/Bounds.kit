@@ -1,6 +1,5 @@
 package jit.core
 
-import kit.collection.*
 import kit.core.*
 
 // Mark proven accesses in place. Nothing moves: the first failing check must still report
@@ -15,6 +14,8 @@ internal fun elideBounds(ssa: Ssa, idom: Array<Int>, definers: Array<Node?>) {
         }
     }
 }
+
+private enum class Guard { BelowLength, BelowLast, NotLast, NonNegative }
 
 private class Bounds(val ssa: Ssa, val idom: Array<Int>, val definers: Array<Node?>) {
     private fun def(value: Int): Node? =
@@ -47,14 +48,18 @@ private class Bounds(val ssa: Ssa, val idom: Array<Int>, val definers: Array<Nod
         if (access.immB || !ssa.isValue(access.b)) return false
         val index = def(access.b)
         if (index == null) return counter(access.b, array, block, 0)
-        val sub = index.instr
-        return sub.op == Op.Sub && sub.type == TypeKind.I32 && right(sub) == 1 &&
-            counter(sub.a, array, block, 1)
+        val shift = index.instr
+        if (shift.type != TypeKind.I32 || right(shift) != 1) return false
+        return when (shift.op) {
+            Op.Sub -> counter(shift.a, array, block, -1)
+            Op.Add -> counter(shift.a, array, block, 1)
+            else -> false
+        }
     }
 
-    // Only the two-input phi (constant start, i + 1). The increment must be guarded
-    // on every trip round the loop, both to bound i and to exclude signed wraparound.
-    private fun counter(i: Int, array: Int, block: Int, minimum: Int): Boolean {
+    // Require a two-input phi and a unit step, guarded on every trip round the
+    // loop. The guard must also dominate the access, even if the loop can exit early.
+    private fun counter(i: Int, array: Int, block: Int, shift: Int): Boolean {
         if (!ssa.isValue(i)) return false
         val header = ssa.definition(i)
         val preds = ssa.preds[header]
@@ -66,24 +71,28 @@ private class Bounds(val ssa: Ssa, val idom: Array<Int>, val definers: Array<Nod
         for (phi in ssa.phis[header]) {
             if (phi.dst != i) continue
             val start = phi.args[1 - back]
-            if (constant(start) < minimum) return false
-            val add = def(phi.args[back]) ?: return false
-            val step = add.instr
-            if (step.op != Op.Add || step.type != TypeKind.I32 || step.a != i || right(step) != 1) return false
-
-            // while (i < a.size) and for (i in a.indices). A test guarding the
-            // increment alone says nothing about an access after loop exit.
-            if (guard(latch, i, array, false)) return guard(block, i, array, false)
-            // for (i in start..<a.size): start < length on entry, i != length - 1
-            // on the back edge. The very same array must reach both comparisons.
-            return guard(entry, start, array, false) && guard(latch, i, array, true)
+            val update = def(phi.args[back]) ?: return false
+            val step = update.instr
+            if (step.type != TypeKind.I32 || step.a != i || right(step) != 1) return false
+            // From length - 1 down through zero. Even the final decrement to -1 is safe.
+            if (step.op == Op.Sub) {
+                return shift == 0 && lastIndex(start, array) &&
+                    guard(latch, i, array, Guard.NonNegative) && guard(block, i, array, Guard.NonNegative)
+            }
+            if (step.op != Op.Add || constant(start) < (if (shift < 0) 1 else 0)) return false
+            // i < length - 1 bounds both i and i + 1 without overflowing on empty arrays.
+            if (guard(latch, i, array, Guard.BelowLast) && guard(block, i, array, Guard.BelowLast)) return true
+            if (shift > 0) return false
+            if (guard(latch, i, array, Guard.BelowLength)) return guard(block, i, array, Guard.BelowLength)
+            // for (i in start..<a.size): start < length on entry, i != length - 1 on the back edge.
+            return guard(entry, start, array, Guard.BelowLength) && guard(latch, i, array, Guard.NotLast)
         }
         return false
     }
 
     // Look up the dominator chain for a comparison whose chosen edge dominates 'at'.
     // A join, a branch with identical targets or a synthetic inliner guard proves nothing.
-    private fun guard(at: Int, left: Int, array: Int, last: Boolean): Boolean {
+    private fun guard(at: Int, left: Int, array: Int, kind: Guard): Boolean {
         var child = at
         while (child != 0) {
             val parent = idom[child]
@@ -91,23 +100,31 @@ private class Bounds(val ssa: Ssa, val idom: Array<Int>, val definers: Array<Nod
             val branch = nodes[nodes.size() - 1].instr
             if (ssa.preds[child].size() == 1 && branch.op == Op.Br && branch.b != branch.c) {
                 val test = def(branch.a)
-                if (test != null && matches(test.instr, branch.b == child, left, array, last)) return true
+                if (test != null && matches(test.instr, branch.b == child, left, array, kind)) return true
             }
             child = parent
         }
         return false
     }
 
-    private fun matches(test: Instr, taken: Boolean, left: Int, array: Int, last: Boolean): Boolean {
-        if (test.type != TypeKind.I32 || test.a != left || test.immB) return false
-        var limit = test.b
-        if (last) {
-            if (test.op != (if (taken) Op.Ne else Op.Eq)) return false
-            val sub = def(limit) ?: return false
-            if (sub.instr.op != Op.Sub || sub.instr.type != TypeKind.I32 || right(sub.instr) != 1) return false
-            limit = sub.instr.a
-        } else if (test.op != (if (taken) Op.Lt else Op.Ge)) return false
-        val length = def(limit) ?: return false
+    private fun matches(test: Instr, taken: Boolean, left: Int, array: Int, kind: Guard): Boolean {
+        if (test.type != TypeKind.I32 || test.a != left) return false
+        if (kind == Guard.NonNegative) return test.op == (if (taken) Op.Ge else Op.Lt) && right(test) == 0
+        if (test.immB) return false
+        if (kind == Guard.NotLast) return test.op == (if (taken) Op.Ne else Op.Eq) && lastIndex(test.b, array)
+        if (test.op != (if (taken) Op.Lt else Op.Ge)) return false
+        if (kind == Guard.BelowLast) return lastIndex(test.b, array)
+        return isLength(test.b, array)
+    }
+
+    private fun lastIndex(value: Int, array: Int): Boolean {
+        val sub = def(value) ?: return false
+        return sub.instr.op == Op.Sub && sub.instr.type == TypeKind.I32 && right(sub.instr) == 1 &&
+            isLength(sub.instr.a, array)
+    }
+
+    private fun isLength(value: Int, array: Int): Boolean {
+        val length = def(value) ?: return false
         return length.instr.op == Op.ArrayLen && length.instr.a == array
     }
 }
